@@ -89,6 +89,10 @@ with sync_playwright() as p:
     host.click("summary:has-text('Better prizes')"); host.fill("#tier1", "champagne"); host.locator("#tier1").dispatch_event("change")
     check("the host's settings: a better prize for a half-full Purse (saved, so the next tap isn't lost to the redraw)", until(lambda: host.evaluate("()=>!!(V&&V.opts&&(V.opts.prizes||[]).some(x=>x.what==='champagne'))")))
     check("twists on by default, and no dinner setting (dinner is for Classic)", "each come once in the evening: the Casting Vote, the Temptation, the Crown" in host.inner_text("#app") and host.locator("[data-a=opt][data-k=courses]").count() == 0 and "dinner in courses" not in host.inner_text("#app").lower())
+    host.click("[data-a=opt][data-k=talk][data-v=short]")
+    check("the host's settings: talking time Short, saved, with one plain sentence", until(lambda: host.evaluate("()=>V.opts.talk") == "short" and "20 seconds a player, and three minutes at most" in host.inner_text("#app"), 5))
+    host.click("[data-a=opt][data-k=talk][data-v=normal]"); until(lambda: host.evaluate("()=>V.opts.talk") == "normal", 5)
+    check("…and the host is told when the Table closes", "This Table closes at" in host.inner_text("#app") or "Once you start, you have" in host.inner_text("#app"), host.inner_text("#app")[-400:])
     shot(host, "01-lobby-host"); shot(tv, "tv-01-lobby")
     def dialogs(d):
         if d.type == "prompt": d.accept("SHOW THE ROLES")
@@ -242,6 +246,8 @@ with sync_playwright() as p:
     h2 = page(); h2.goto(URL + "/join"); room2 = h2.evaluate("async () => (await (await fetch('/api/games', {method:'POST', body: JSON.stringify({pass:'MASTERTEST'})})).json()).room")
     h2.on("dialog", lambda d: d.accept()); h2.goto(URL + "/m/" + room2 + "#create"); h2.fill("#name", "Hosty"); h2.click("[data-a=create]")
     sam, kit = page(), page()
+    kit.goto(URL + "/m/" + room2); kit.fill("#name", room2.lower()); kit.click("[data-a=join]")
+    check("a name that's the Table's code is refused, and the phone says why", until(lambda: "That’s the Table code, not a name" in kit.inner_text("#app"), 5), kit.inner_text("#app")[:200])
     for pg, nm in ((sam, "Sam"), (kit, "Kit")): pg.goto(URL + "/m/" + room2); pg.fill("#name", nm); pg.click("[data-a=join]")
     check("lobby: every phone shows the join QR code and Share", until(lambda: sam.locator(".lobbyqr svg").count() == 1 and h2.locator(".lobbyqr [data-a=share]").count() == 1 and "Kit" in h2.inner_text("#app")))
     sam.evaluate("() => { window.__shared = []; navigator.share = (d) => { __shared.push(d.url); return Promise.resolve(); } }"); sam.click("[data-a=share]")
@@ -254,11 +260,32 @@ with sync_playwright() as p:
     sam.click("[data-a=report0]")
     evs = h2.evaluate(ADM, [URL + "/api/admin/room/" + room2 + "/events", ""])["events"]
     check("the device trail: what Sam's phone saw reached /admin (open, who, screens, taps)", {"open", "who", "view", "tap", "report"} <= {e["k"] for e in evs} and any("Sam" in e["m"] for e in evs if e["k"] == "who"), sorted({e["k"] for e in evs}))
-    sam.context.close(); kit.context.close(); time.sleep(21)
+    # a request that stalls: the tap gives up after eight seconds and says so, and the next tap goes through
+    hung = []; h2.route("**/m/act", lambda r: hung.append(r))  # (not answered)
+    h2.click("[data-a=opt][data-k=twists][data-v=false]")
+    check("a stalled tap gives up after about eight seconds, and says the game didn't answer", until(lambda: "didn’t answer in time" in h2.inner_text("#app"), 12), h2.inner_text("#app")[:200])
+    for r in hung:
+        try: r.abort()
+        except Exception: pass
+    h2.unroute("**/m/act"); errs[:] = [e for e in errs if "ERR_FAILED" not in e]; h2.click("[data-a=opt][data-k=twists][data-v=false]")
+    check("…and the next tap isn't held up by it", until(lambda: h2.evaluate("()=>V.opts.twists") is False, 5))
+    h2.click("[data-a=opt][data-k=twists][data-v=true]"); until(lambda: sam.evaluate("()=>V.opts.twists") is True, 5); time.sleep(1.5)
+    # when the Table closes: the time in its last hours, then that it has closed (the room's closing time, set on the page)
+    sam.evaluate("() => { ROOM = { ...ROOM, waiting: false, expires: Date.now() + 3 * 3600e3 }; last = ''; draw(); }")
+    check("the Table's last hours: every phone is told when it closes", "This Table closes in about 3 hours" in sam.inner_text("#app"), sam.inner_text("#app")[:200])
+    sam.evaluate("() => { ROOM = { ...ROOM, expires: Date.now() - 1000 }; last = ''; draw(); }")
+    check("…and once it has closed, that the game has stopped", "This Table has closed" in sam.inner_text("#app"), sam.inner_text("#app")[:200])
+    sam.evaluate("() => { ROOM = { ...ROOM, expires: Date.now() + 40 * 3600e3 }; last = ''; draw(); }")
+    # Sam's phone goes quiet (it can't reach the game) rather than closing: when it's back, its place has moved, and it says so
+    oldsam = sam; oldsam.route("**/api/g/**", lambda r: r.abort())
+    kit.context.close(); time.sleep(21)
     sam = page(); sam.goto(URL + "/m/" + room2); sam.fill("#name", "Sam"); sam.click("[data-a=join]")
     check("a lost phone in the lobby: its name is taken, and it's offered Sam's place", until(lambda: sam.locator("[data-a=reclaim]").count() == 1 and "already called Sam" in sam.inner_text("#app"), 5))
     sam.click("[data-a=reclaim]")
     check("…which it takes: Sam once, on the new phone", until(lambda: "You’re in" in sam.inner_text("#app") and h2.inner_text("#app").count("Sam") == 1, 5))
+    oldsam.unroute("**/api/g/**")
+    check("…and the old phone, back online, says its place moved to another phone and offers the way back in, not 'Connecting…'", until(lambda: "Your place moved to another phone" in oldsam.inner_text("#app") and oldsam.input_value("#name") == "Sam" and oldsam.locator("[data-a=join]:has-text('Come back in')").count() == 1, 15), oldsam.inner_text("#app")[:200])
+    oldsam.context.close(); errs[:] = [e for e in errs if "ERR_FAILED" not in e and "403" not in e]  # (the old phone's refused requests above)
     errs[:] = [e for e in errs if "400" not in e]  # the taken name above is a 400, as it should be
     time.sleep(42)
     check("the host is told a phone has been quiet a minute, and takes it off the list", until(lambda: "The game hasn’t heard from Kit’s phone for a minute" in h2.inner_text("#app"), 10), h2.inner_text("#app")[:300])
