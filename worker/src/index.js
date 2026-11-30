@@ -337,8 +337,9 @@ export class GameState {
     // anyone still at the table may take over as host: the host may have no phone to come back on. Only while the table
     // is playing, though: not while paused, and only with three others' phones heard from in the last minute, so a
     // game left waiting overnight doesn't offer it to whoever opens it first (the host's phone is quiet then too)
-    const others = () => s.players.filter((p) => !p.left && !p.bot && p.id !== s.director && p.seen && now - p.seen < 60000).length;
-    const hostGone = () => !s.paused && hostQuiet(120000) && now - this.awake > 120000 && others() >= 3;
+    // (three, or every other player at a smaller table)
+    const others = s ? s.players.filter((p) => !p.left && !p.bot && p.id !== s.director) : [];
+    const hostGone = () => !s.paused && hostQuiet(120000) && now - this.awake > 120000 && others.filter((p) => p.seen && now - p.seen < 60000).length >= Math.min(3, others.length);
     // and the host is told whose phone has been quiet a minute (a closed tab, a flat battery), since the room woke: once
     // the game is going, every vote, night and question would wait on it to its clock
     const away = () => (me && s && s.director === me.id ? s.players.filter((p) => !p.left && !p.bot && p.id !== me.id && now - Math.max(p.seen || p.joined || 0, this.awake) > 60000).map((p) => p.id) : []);
