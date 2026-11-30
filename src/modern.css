@@ -194,7 +194,7 @@ body.tv { overflow: hidden; background: radial-gradient(90vw 70vh at 50% 110%, r
 .tvcode .c { margin-bottom: 1.5vh }
 
 /* ---------- paused, last words, the dawn's verdict, the Forsworn's whispers ---------- */
-.pausebox { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; background: rgba(9,7,10,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px) }
+.pausebox { position: fixed; inset: 0; z-index: 20; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; background: rgba(9,7,10,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px) }
 .pausebox > div { max-width: 420px } .pausebox h1 { margin: 6px 0 10px }
 body.tv .pausebox > div { max-width: 80vw } body.tv .pausebox h1 { font-size: 9vh } body.tv .pausebox .sub { font-size: 3.2vh } body.tv .pausebox .eyebrow { font-size: 2.6vh }
 .lastw { margin: 14px 0; padding: 4px 0 4px 18px; border-left: 2px solid var(--brass); font-family: var(--book); font-style: italic; font-size: 20px; color: var(--tallow); overflow-wrap: anywhere }

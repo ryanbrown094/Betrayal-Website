@@ -238,6 +238,12 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   const old = await (await req(DO, "GET", "/api/m", { "X-Tok": first.tok })).json(), now2 = await (await req(DO, "GET", "/api/m", { "X-Tok": j2.tok })).json();
   check("…once it's quiet, the booking code puts them back in as the host, as Jo, on the new browser; the old one has lost its place", b2 === 200 && j2.back === true && now2.view.me && now2.view.me.director === true && now2.view.me.name === "Jo" && !(old.view && old.view.me) && n1 === 403, [b2, j2.error, old.view && old.view.me, n1]);
   check("…one host, still two players", mem.get("modern").players.length === 2 && mem.get("modern").log[0].m === "Jo (the host) came back on a new phone");
+  // the host role handed on: the booking code brings Jo back to Jo's own seat, never the new host's
+  const jen = mem.get("modern").players.find((p) => p.name === "Jen"), st = mem.get("modern"); st.director = jen.id; mem.set("modern", st);
+  skew = 60000;
+  const [b3, j3] = await req(DO, "POST", "/api/m/create", {}, { name: "Jo", pass: PASS }).then(async (r) => [r.status, await r.json()]);
+  const me3 = j3.view && j3.view.me;
+  check("…with the host role handed on, the booking code gives back Jo's own seat (a player now), not the new host's", b3 === 200 && me3 && me3.name === "Jo" && me3.director === false && mem.get("modern").log[0].m === "Jo (who booked the Table) came back on a new phone", [b3, me3, mem.get("modern").log[0]]);
   Date.now = real;
 }
 // Modern's lobby: a phone that lost its place (a closed tab, the QR code's own browser) carries on under its own name once
