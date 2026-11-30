@@ -134,6 +134,8 @@ label.l { display: block; font: 600 15px/1.3 var(--ui); color: var(--tallow2); m
 details.more { margin-top: 10px } details.more summary { cursor: pointer; color: var(--tallow2); font-size: 15px; padding: 12px 0 }
 .card.dir .grid2 + .small, .card.dir .grid3 + .small { margin-top: 6px }
 .live { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 3px; background: #2a1316; border: 1px solid #6a2733; color: #f3b7c4; font-size: 14px; z-index: 5 }
+/* a deploy: "An update is ready. Reloading…", or a Reload button (updBox in modern-ui.js), above the game and the TV */
+.upd { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); box-sizing: border-box; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 4px; background: #1d1620; border: 1px solid #6b5a2c; color: #efe0d4; font-size: 16px; z-index: 30; box-shadow: 0 6px 24px rgba(0,0,0,.5) } .upd p { margin: 0; flex: 1 } .upd .btn { flex: none }
 .brand { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 22px; text-align: center }
 .brand svg { width: 64px; height: 76px; color: var(--brass2) }
 .brand .t { font-family: var(--disp); font-size: 40px; color: var(--brass2); line-height: 1 }

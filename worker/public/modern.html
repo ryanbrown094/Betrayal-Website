@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="build" content="20261130151319">
+<meta name="build" content="20261130153119">
 <meta name="theme-color" content="#09070a">
 <meta name="robots" content="noindex">
 <title>The Betrayal</title>
@@ -167,6 +167,8 @@ label.l { display: block; font: 600 15px/1.3 var(--ui); color: var(--tallow2); m
 details.more { margin-top: 10px } details.more summary { cursor: pointer; color: var(--tallow2); font-size: 15px; padding: 12px 0 }
 .card.dir .grid2 + .small, .card.dir .grid3 + .small { margin-top: 6px }
 .live { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 3px; background: #2a1316; border: 1px solid #6a2733; color: #f3b7c4; font-size: 14px; z-index: 5 }
+/* a deploy: "An update is ready. Reloading…", or a Reload button (updBox in modern-ui.js), above the game and the TV */
+.upd { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); box-sizing: border-box; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 4px; background: #1d1620; border: 1px solid #6b5a2c; color: #efe0d4; font-size: 16px; z-index: 30; box-shadow: 0 6px 24px rgba(0,0,0,.5) } .upd p { margin: 0; flex: 1 } .upd .btn { flex: none }
 .brand { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 22px; text-align: center }
 .brand svg { width: 64px; height: 76px; color: var(--brass2) }
 .brand .t { font-family: var(--disp); font-size: 40px; color: var(--brass2); line-height: 1 }
@@ -924,7 +926,7 @@ const TIMEOUT = 8000;
 async function api(path, body) {
   const ctl = typeof AbortController !== "undefined" ? new AbortController() : null, to = ctl ? setTimeout(() => ctl.abort(), TIMEOUT) : 0;
   try {
-    const r = await fetch("/api/g/" + (CODE || body.code) + "/" + path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(tok ? { "X-Tok": tok } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
+    const r = await fetch("/api/g/" + (CODE || body.code) + "/" + path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(tok ? { "X-Tok": tok } : {}), ...(BUILDV ? { "X-Build": BUILDV } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
     const j = await r.json().catch(() => ({ error: "The game’s server didn’t answer properly. Try again in a moment." }));
     return { ok: r.ok, status: r.status, j };
   } catch (e) { if (e && e.name === "AbortError") { const t = new Error("no answer in " + TIMEOUT / 1000 + "s"); t.slow = true; throw t; } throw e; }
@@ -941,6 +943,7 @@ function take(j) {
   // every reply, "nothing new" included, since a game stalled on a dead phone changes nothing
   if (j.view || j.same) { hostGone = !!j.hostGone; away = j.away || []; }
   if (j.peek) peekList = j.peek;
+  if (j.build) updSeen(j.build);
   const me = V && V.me, who = me ? (me.director ? "host " : "player ") + me.id : "";
   if (who && who !== whoSent) { whoSent = who; crumb("who", who + " · " + me.name); }
 }
@@ -994,6 +997,73 @@ async function send(a) {
   }
   busy = false; document.body.classList.remove("busy"); pressing(false); draw();
 }
+// ---------------------------------------------------------------------------------------------------------------
+// a deploy (HANDOVER §4.5, §6.1): every reply says the page build the server has now. When it isn't this page's, the page
+// reloads itself at a safe moment, keeping its place (the token is in localStorage): a phone once it owes nothing and
+// nothing is typed or open (safeNow), the TV at the next change of phase. Never safe within 10 minutes: a Reload button.
+// A page that reloaded and still isn't the new build (a cache) doesn't try again by itself.
+const UPDWAIT = 600000, UPDKEY = "bt-upd";
+let upd = "", updAt = 0, updPhase = "", updGo = 0, updAuto = true;
+function updSeen(b) {
+  if (!BUILDV || b === BUILDV || screen === "replay" || upd === b) return;
+  upd = b; updAt = Date.now(); updPhase = V ? V.phase : ""; crumb("update", BUILDV + " to " + b);
+  try { updAuto = sessionStorage.getItem(UPDKEY) !== b; } catch (e) {}
+}
+// something typed and not yet sent (a field changed from what it was drawn with), or a field in use
+function typing() {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return [...document.querySelectorAll("input,textarea")].some((x) => x.type !== "hidden" && x.value.trim() && x.value !== x.defaultValue);
+}
+// a moment when reloading loses nothing: this phone owes no answer (no clock it must beat, no vote, night pick, offer,
+// Trust or Doubt, Honour or Betray, role to see or Oath to answer), has no Trial question open, nothing typed, no tap on
+// its way, and no Tools, report or role panel open
+function safeNow() {
+  if (busy || tools || reporting || peekList || myrole || peek || typing()) return false;
+  if (screen === "wait") return true; // (the request to come back in is kept, in localStorage)
+  if (screen !== "play" || !online) return false;
+  if (!V || !V.me) return true;
+  const me = V.me, it = V.trial && V.trial.item;
+  if (me.left || V.paused) return true; // (paused: every clock has stopped)
+  if (owedEnd()) return false;
+  if (V.phase === "oath" && !me.optIn) return false;
+  if (V.phase === "roles" && !me.acked) return false;
+  if (me.alive && ["vote", "night", "trust"].includes(V.phase)) return false;
+  if (V.phase === "honour" && me.role === "f" && me.alive) return false;
+  if (me.offer && !me.offer.answer) return false;
+  if (it && ["open", "prep", "study", "blank"].includes(it.stage)) return false;
+  if (me.words === "" && V.phase === "reveal") return false; // last words may still be typed
+  return true;
+}
+function updTick() {
+  if (!upd || updGo || screen === "replay") return;
+  const tv = isTV(), ok = tv ? !!V && V.phase !== updPhase && online : safeNow();
+  if (updAuto && ok) {
+    updGo = 1; updBox("go");
+    setTimeout(() => { if (!tv && !safeNow()) { updGo = 0; return updBox(Date.now() - updAt > UPDWAIT ? "ask" : ""); } updReload(); }, 1500);
+    return;
+  }
+  updBox(Date.now() - updAt > UPDWAIT ? "ask" : "");
+}
+function updReload() {
+  try { sessionStorage.setItem(UPDKEY, upd); } catch (e) {}
+  crumb("update", "reloading"); flushEv(true);
+  if (isTV() && location.hash !== "#tv") history.replaceState(null, "", location.pathname + "#tv"); // (it comes back as the TV)
+  try { if (isTV()) sessionStorage.setItem("bt-tvfx", JSON.stringify({ narr, snd: typeof AC !== "undefined" && !!AC && !muted })); } catch (e) {}
+  location.reload();
+}
+// the notice, outside the game's screen so a redraw leaves it alone: "go" (reloading now), "ask" (a Reload button), or none
+let updShown = "";
+function updBox(k) {
+  if (k === updShown) return; updShown = k;
+  let b = document.getElementById("upd");
+  if (!k) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "upd"; b.className = "upd"; b.setAttribute("role", "status"); document.body.appendChild(b); }
+  b.innerHTML = k === "go" ? `<p><b>An update is ready. Reloading…</b><br><span class="small">You keep your place in the game.</span></p>`
+    : `<p>An update to the game is ready. Tap Reload when you have a moment. You keep your place in the game.</p><button class="btn sm" data-a="updnow">Reload</button>`;
+}
+setInterval(updTick, 1000);
+
 function say(t, err) { toast = t ? (err ? "!" : "") + t : ""; clearTimeout(toastT); if (t) toastT = setTimeout(() => { toast = ""; draw(); }, 5000); draw(); }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1492,6 +1562,7 @@ function night(me) {
     const votes = {}; for (const ps of Object.values(me.picks || {})) for (const nm of ps) votes[nm] = (votes[nm] || 0) + 1;
     const rc = me.recruit, wh = me.chat ? `<details class="more whisp"${me.chat.length ? " open" : ""}><summary>Talk to the Forsworn${me.chat.length ? " · " + me.chat.length : ""}</summary>${chatBox(me)}</details>` : "";
     if (rc && rc.target) return h + offerSent(rc) + pickList(me.targets.map(P), "pick", me.mine) + wh; // the offer is on its way, and the choice can't change now (the list stays, so the phone looks as on any night)
+    if (me.fell) h += `<div class="banner">Your offer couldn’t reach ${esc(me.fell)}. Their phone needs updating first. So tonight is an ordinary night: choose who to poison. You can make an offer on a later night.</div>`;
     h += `${me.split ? `<div class="banner">You haven’t all chosen the same yet. The night waits until you agree. ${rc ? (rc.mode === "convert" ? "If time runs out first, nobody is asked tonight." : "If time runs out first, whoever was chosen most is poisoned, with no chance to answer.") : "If time runs out first, whoever was chosen most is the target."}</div>` : ""}<div class="card hot"><p>${rc ? recruitAsk(rc, me) : n.kills > 1 ? "Choose " + n.kills + " people to poison tonight. All the Forsworn must choose the same " + n.kills + "." : "Choose who is poisoned tonight. All the Forsworn must choose the same person."}${!rc && me.sanct && me.sanct.length ? ` <b>${esc(andList(me.sanct))}</b> ${me.sanct.length > 1 ? "have" : "has"} Sanctuary, so poison won’t work on them.` : ""}</p>
     ${Object.entries(me.picks || {}).filter(([nm]) => nm !== me.name).map(([nm, ps]) => `<p class="small">${ps.length ? esc(nm) + " chose " + esc(andList(ps)) + "." : esc(nm) + " hasn’t chosen yet."}</p>`).join("")}<p class="small">You’ve chosen ${(me.mine || []).length} of ${n.kills}.</p></div>`;
     return h + pickList(me.targets.map(P), "pick", me.mine, (p) => (votes[p.name] ? `<b class="tag">${votes[p.name]}</b>` : "") + ((me.sanct || []).includes(p.name) ? `<b class="tag sanct">Sanctuary</b>` : "")) + (me.mine && me.mine.length >= n.kills ? `<p class="small center" style="margin-top:10px">${me.split ? "Change yours to match, or persuade them to change theirs." : rc ? "Chosen. You can still change it until all the Forsworn agree. Then it goes to their phone." : "Chosen. You can still change it until everyone is done."}</p>` : "") + wh;
@@ -1708,6 +1779,7 @@ document.addEventListener("click", async (e) => {
   if (a === "report1") { reportSnap = (() => { try { return snapshot(); } catch (err) { return ""; } })(); tools = 0; peekList = null; reporting = 1; toast = ""; crumb("report", "opened the report form"); return draw(); }
   if (a === "report0") { reporting = 0; toast = ""; return draw(); }
   if (a === "report2") return sendReport();
+  if (a === "updnow") return updReload();
   if (a === "reclaim") return doJoin(true);
   if (a === "peek") { peek = true; return draw(); }
   if (a === "myrole0" || a === "myrole1" || a === "myrole2") { myrole = +a.slice(-1); return draw(); }
@@ -1812,6 +1884,7 @@ function boot() {
   if (screen === "replay") return draw();
   if (screen === "join" && CODE) { try { const n = sessionStorage.getItem("bt-name"); if (n) { sessionStorage.removeItem("bt-name"); draw(); $("#name").value = n; return doJoin(); } } catch (e) {} }
   if (screen === "wait" || (CODE && store.get(REQKEY) && !tok)) screen = "wait";
+  if (isTV()) try { const fx = JSON.parse(sessionStorage.getItem("bt-tvfx") || "null"); sessionStorage.removeItem("bt-tvfx"); if (fx) { narr = !!fx.narr; if (fx.snd) { enableSound(); if (AC && AC.state === "suspended") { const go = () => { AC.resume(); removeEventListener("pointerdown", go); removeEventListener("keydown", go); }; addEventListener("pointerdown", go); addEventListener("keydown", go); } } } } catch (e) {} // (after an update: the narrator and sound as they were; a browser may hold the sound until something is tapped)
   crumb("open", (isTV() ? "TV" : "phone") + " · " + innerWidth + "×" + innerHeight + " @" + (devicePixelRatio || 1) + " · " + navigator.userAgent);
   draw(); poll();
 }

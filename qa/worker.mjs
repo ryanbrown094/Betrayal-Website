@@ -5,6 +5,7 @@ import { indexNow, INDEXNOW_KEY, INDEXNOW_AT } from "../worker/src/indexnow.js";
 import { MEDIA } from "../worker/src/media.gen.js";
 import { readFileSync, existsSync } from "node:fs";
 import { shownPass, passKey } from "../worker/src/codes.js";
+import { NEEDS } from "../worker/src/modern.js";
 let ok = true;
 const check = (name, cond, extra) => { console.log((cond ? "PASS " : "FAIL ") + name + (cond || extra === undefined ? "" : "  -> " + JSON.stringify(extra))); ok = ok && !!cond };
 // in-memory storage with what the room uses; a Table exists only once the Registry has opened it (/_init), so each
@@ -382,6 +383,68 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   await req(DO, "PUT", "/api/state", H, { state: { ...game, gid: "T", ver: 2, vid: "b", pvid: "a" } }); // another Keeper phone moves on
   const full = await (await req(DO, "GET", "/api/state", { "X-Pin": PIN, "X-Have": r1.tag })).json();
   check("…and once another phone has saved, that tag brings the newer game", full.state && full.state.vid === "b" && full.auth === true, full);
+}
+// safe deploys (HANDOVER §4.5): every Modern reply carries the page build the Worker serves, "nothing new" ones too; each
+// player keeps what their phone last reported (the page's X-Build, or the iPhone app's version, known from its
+// User-Agent and its trail); a recruiting night whose chosen player can't show the offer stays an ordinary poisoning
+{
+  const BUILD = "20261201120000", { mem, DO } = await mk(BUILD);
+  const PAGE = { "X-Build": BUILD, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1" };
+  const OLDP = { "User-Agent": PAGE["User-Agent"] }; // a page from before builds were reported
+  const APP = (n) => ({ "User-Agent": "TheBetrayal/" + n + " CFNetwork/1568.100.1 Darwin/24.0.0" });
+  const post = async (path, body, h) => { const r = await req(DO, "POST", "/api/m/" + path, h, body); return [r.status, await r.json()]; };
+  const get = async (q, h) => (await req(DO, "GET", "/api/m" + (q || ""), h)).json();
+  const [, host] = await post("create", { name: "Ann" }, PAGE);
+  const names = ["Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ivy"], toks = {};
+  for (const n of names) toks[n] = (await post("join", { name: n }, PAGE))[1].tok;
+  const H = (tok, h) => ({ "X-Tok": tok, ...h });
+  const whole = await get("", H(host.tok, PAGE));
+  const same = await get("?v=" + whole.view.ver + "&me=" + whole.view.me.id, H(host.tok, PAGE));
+  const sameT = await get("?t=" + whole.tag, H(host.tok, PAGE));
+  const acted = (await post("act", { a: "opts", opts: { title: "Safe" } }, H(host.tok, PAGE)))[1], refused = (await post("act", { a: "pick", v: "x" }, H(host.tok, PAGE)))[1];
+  check("safe deploys: a whole reply carries the Worker's page build", whole.view && whole.build === BUILD, whole.build);
+  check("…and both kinds of 'nothing new' do", same.same === true && same.build === BUILD && sameT.same === true && sameT.build === BUILD, [same, sameT]);
+  check("…and an action's reply, and a refused action's", acted.view && acted.build === BUILD && refused.error && refused.build === BUILD, [acted.build, refused]);
+  const { DO: noB } = await mk(""); const nb = await (await req(noB, "POST", "/api/m/create", {}, { name: "Zed" })).json();
+  check("…with no BUILD and no build.txt to read, none is said", nb.tok && !("build" in nb), nb);
+  const gitDO = new GameState({ storage: store(new Map()) }, { ASSETS: { fetch: async (u) => new Response(new URL(u).pathname === "/build.txt" ? "20261202080000\n" : "", { status: new URL(u).pathname === "/build.txt" ? 200 : 404 }) } });
+  await gitDO.fetch(new Request("http://x/_init", { method: "POST", body: JSON.stringify({ room: "GITRMX", expires: Date.now() + 48 * 3600e3 }) }));
+  const gb = await (await req(gitDO, "POST", "/api/m/create", {}, { name: "Zed" })).json();
+  check("…a deploy that sets no BUILD (Git's) says the deployed build.txt's", gb.tok && gb.build === "20261202080000", gb.build);
+  const st = () => mem.get("modern"), pl = (n) => st().players.find((p) => p.name === n);
+  check("…each phone's page build is kept on its player, from X-Build", pl("Ann").cl && pl("Ann").cl.b === BUILD, pl("Ann").cl);
+  await get("?b=20261130000001", H(toks.Bo, { "User-Agent": PAGE["User-Agent"] }));
+  await get("", H(toks.Cy, OLDP));
+  check("…or the b= query parameter; a page that reports none is kept as old", pl("Bo").cl.b === "20261130000001" && pl("Cy").cl.b === "", [pl("Bo").cl, pl("Cy").cl]);
+  // the app: no build, but iOS's User-Agent; its trail says which version that is
+  await get("", H(toks.Di, APP(17))); await get("", H(toks.Ed, APP(9)));
+  check("the app: known by its User-Agent, and old until its version is known", "a" in pl("Di").cl && pl("Di").cl.a === "" && pl("Ed").cl.a === "", [pl("Di").cl, pl("Ed").cl]);
+  await req(DO, "POST", "/api/events", APP(17), { app: true, role: "player", device: "d1", build: "1.6 (17)", events: [{ t: 1, k: "open", m: "app 1.6 (17)" }] });
+  await req(DO, "POST", "/api/events", APP(9), { app: true, role: "player", device: "d2", build: "1.5 (9)", events: [{ t: 1, k: "open", m: "app 1.5 (9)" }] });
+  await get("", H(toks.Di, APP(17))); await get("", H(toks.Ed, APP(9)));
+  check("…its trail ('1.6 (17)') names the version for that User-Agent, kept for the room", pl("Di").cl.a === "1.6" && pl("Ed").cl.a === "1.5" && mem.get("appua")[APP(17)["User-Agent"]] === "1.6", [pl("Di").cl, pl("Ed").cl]);
+  await get("", H(toks.Flo, { ...APP(30), "X-App-Version": "1.7" }));
+  check("…and a later app may say its version itself (X-App-Version)", pl("Flo").cl.a === "1.7", pl("Flo").cl);
+  // a recruiting night, set up directly: Ann is the one Forsworn; the Whisper's target is chosen through the Worker
+  const s = st(), now = Date.now();
+  for (const p of s.players) { p.alive = true; p.role = p.name === "Ann" ? "f" : "l"; p.acked = true; }
+  Object.assign(s, { phase: "night", round: 1, total: 6, finalAt: 4, recruit: { dealt: 2, n: 0, due: 0, early: 1, lone: 1, next: null, offers: [] }, night: { picks: {}, slept: {}, kills: 1, end: now + 120000, mode: "convert", target: null, answer: null } });
+  s.opts.twists = true;
+  const pick = async (n) => (await post("act", { a: "pick", v: pl(n).id }, H(host.tok, PAGE)))[1];
+  const v1 = await pick("Cy");
+  check("old page: the Forsworn choose a player whose page reported no build: no offer, an ordinary night, and they're told why", !st().night.mode && !st().night.target && v1.view.me.fell === "Cy" && !v1.view.me.recruit && st().recruit.due === 1, [st().night, v1.view && v1.view.me]);
+  const cyV = (await get("", H(toks.Cy, OLDP))).view;
+  check("…the chosen player's phone shows nothing different", !cyV.me.offer && !cyV.me.fell);
+  // the next recruiting night: the app 1.5 phone, then the app 1.6 phone
+  Object.assign(st().night, { picks: {}, slept: {}, mode: "convert", target: null, answer: null, fell: undefined });
+  const v2 = await pick("Ed");
+  check("the app below 1.6: the same, an ordinary night", !st().night.mode && v2.view.me.fell === "Ed", st().night);
+  Object.assign(st().night, { picks: {}, slept: {}, mode: "convert", target: null, answer: null, fell: undefined });
+  const v3 = await pick("Di"), diV = (await get("", H(toks.Di, APP(17)))).view;
+  check("…the app on 1.6: the Whisper reaches it", st().night.mode === "convert" && st().night.target === pl("Di").id && diV.me.offer && diV.me.offer.mode === "convert" && v3.view.me.recruit.target === "Di", [st().night, diV.me]);
+  Object.assign(st().night, { picks: {}, slept: {}, mode: "convert", target: null, answer: null });
+  await pick("Bo");
+  check("…and so does a page from the offer's build (" + NEEDS.offer.page + ") on", st().night.target === pl("Bo").id, st().night);
 }
 // every page in site/pages is served at /NAME (the page regex in index.js, since html_handling is "none"), and each
 // indexable one's /NAME.html redirects there; an unknown name isn't served as a page
