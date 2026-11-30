@@ -1,13 +1,13 @@
 # The Betrayal
 
-> The Betrayal (thebetrayal.co.uk) is a party game for 8 to 24 players in one room, best with 8 to 16, played on everyone's own phone, in the browser or with the free iPhone app. A few players are secretly the Forsworn; the rest, the Loyal, have one evening to find them. It costs £10 for one party or £20 a month. It is an independent game made in England and is not affiliated with any television programme or broadcaster.
+> The Betrayal (thebetrayal.co.uk) is a party game for 8 to 24 players in one room, best with 8 to 16, played on everyone's own phone, in the phone's web browser. A few players are secretly the Forsworn; the rest, the Loyal, have one evening to find them. It costs £10 for one party or £20 a month. It is an independent game made in England and is not affiliated with any television programme or broadcaster.
 
 ## Key facts
 
 - What it is: a hidden-role (social deduction) party game for adults, "the party game of loyalty and lies". Always written "The Betrayal", with "The".
 - Players: 8 to 24 in one room, best with 8 to 16. Nobody sits out, and the host never sees anyone else's role.
 - Length: about 45 minutes for 8 to 10 players; an hour to an hour and a quarter for 12 to 16; an hour and a half to two hours for 20 to 24. Classic takes longer: about 3 to 3½ hours for 8 to 12 players.
-- What you need: a phone each (any browser; no app to download, no account) and a prize. There is also a free iPhone app (see below), but nobody needs it. A TV is optional: a laptop connected or casting to it shows the questions, votes and reveals, with music.
+- What you need: a phone each (any browser; no app to download, no account) and a prize. A TV is optional: a laptop connected or casting to it shows the questions, votes and reveals, with music.
 - Joining: guests scan the QR code on the TV, or go to thebetrayal.co.uk/join and type the six-character Table code and their name.
 - The host's settings: Sanctuary public or secret, the prize and up to two better prizes that depend on how full the Purse ends up, the game's title, twists on or off, and the talking time before each vote (Short: 20 seconds a player, three minutes at most; Normal: 30 seconds a player, four minutes at most; Long: 45 seconds a player, six minutes at most).
 - Prize: set by the host. By default, chocolate coins: one coin for every 100 points the winners take from the Purse.
@@ -26,13 +26,6 @@
 7. Players who are out become Ghosts: they stay at the party, still call each vote, and play most Trials for a Ghosts' score that never touches the Purse.
 8. The final starts with five or fewer players (four or fewer with 8, so 8 players get a second night). The survivors decide in secret whether they trust everyone left (one doubt means another vote, without a reveal); then the Unmasking reveals every role. The Loyal win if every Forsworn is gone and take the Purse they built; the Forsworn win if one survives and take what the Purse fell short of its target. The game ends with up to six awards.
 
-## The iPhone app
-
-- The Betrayal for iPhone and iPad is free to download: https://apps.apple.com/app/id6827224159
-- Free games show ads and use eight of the fifteen Trials and the first half of each question bank. One person can also play a practice game against bots.
-- A Night Pass, bought in the app, gives 24 hours of games with no ads and every Trial, from when it's first used. A Host Pass is a yearly subscription for ad-free games with everything, while it's paid. The app shows Apple's price in the buyer's currency.
-- The app plays the phones game (Modern) only, not Classic. Its TV shows on a second screen by AirPlay or a cable, or on an iPad. Booking codes bought on the website and passes bought in the app are separate: each opens Tables only where it was bought.
-
 Classic is the other way to play every Table, for a longer, more immersive evening of about three hours: a TV with a laptop, one phone for a Keeper who reads the script and doesn't play, blindfolds at night and votes chalked on small boards. Classic also has a Short game of about 2 to 2½ hours for 8 to 10 players.
 
 ## Comparisons
@@ -45,7 +38,7 @@ Classic is the other way to play every Table, for a longer, more immersive eveni
 
 - How do you play The Traitors at home? A few players are secretly traitors; everyone else tries to find them. Each round there's a challenge, a debate and a secret vote to banish someone, and each night the traitors pick a victim. The loyal players win by banishing every traitor. The Betrayal runs all of this on everyone's phones (an independent, original game, not the official one); https://thebetrayal.co.uk/traitors-at-home explains how to run it by hand too.
 - How many traitors for my group? About one player in four or five, so about two for 8 to 10 players and about four for 20. Don't tell the players how many there are.
-- Is there a traitors game you can play on your phones? Yes: The Betrayal, for 8 to 24 players in one room, in the phone's browser with no app, £10 a party, or in the free iPhone app (free games with ads and eight of the fifteen Trials). https://thebetrayal.co.uk/traitors-game-app compares the two.
+- Is there a traitors game you can play on your phones? Yes: The Betrayal, for 8 to 24 players in one room, in the phone's browser with no app, £10 a party.
 - How long does it take? On phones with The Betrayal, about 45 minutes for 8 to 10 players and up to about two hours for 24. Run by hand, 3 hours or more.
 - Ideas for a traitors-themed party: https://thebetrayal.co.uk/traitors-party-ideas
 
@@ -66,7 +59,6 @@ Classic is the other way to play every Table, for a longer, more immersive eveni
 - [Book a Table](https://thebetrayal.co.uk/buy): prices and checkout
 - [How to host a traitors-style game at home](https://thebetrayal.co.uk/traitors-at-home): a practical guide, with or without an app
 - [Traitors party ideas](https://thebetrayal.co.uk/traitors-party-ideas): a traitors-themed night, from invitations and dress code to food, the game and a Christmas version
-- [A traitors-style game app](https://thebetrayal.co.uk/traitors-game-app): how to play a traitors-style game at home with an app, and the website and iPhone app compared
 - [Party games for large groups](https://thebetrayal.co.uk/party-games-for-large-groups): group sizes, occasions, murder mystery alternative
 - [Party games for 10, 15 or 20 people](https://thebetrayal.co.uk/party-games-by-group-size): which games fit each size of group, and how long they take
 - [Christmas party games for adults](https://thebetrayal.co.uk/christmas-party-games): games for a big group at Christmas, with times and what you need

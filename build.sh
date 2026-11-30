@@ -76,6 +76,7 @@ done
 {
   cat worker/public/llms.txt
   for slug in $ARTICLES; do
+    [ "$slug" = traitors-game-app ] && continue # (the app guide stays out: the summaries describe the website's game; the owner's choice)
     printf '\n\n---\n\nSource: %s/%s\n\n' "$SITE" "$slug"
     awk '/^<(style|script)>/{skip=1} skip{if(/^<\/(style|script)>/)skip=0; next} /^<!-- /||/class="toc"/{next} {print}' "site/pages/$slug.html" |
       sed -e 's/<h1[^>]*>/# /; s/<h2[^>]*>/\n## /; s/<h3[^>]*>/\n### /; s/<li>/- /g; s/<dt>/- /g; s/<dd>/  /g; s/<\/tr>//g; s/<\/t[dh]>/ | /g' \
