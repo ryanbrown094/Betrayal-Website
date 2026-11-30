@@ -1,0 +1,54 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a good Christmas party game for a big group of adults?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Pick a game that everyone plays at the same time. A team quiz and charades work for any number. For 8 to 24 adults, The Betrayal is a hidden-role game played on everyone’s own phone, so nobody has to sit out or run it."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How many people do you need for The Betrayal?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "At least 8, and up to 24 at one Table. It’s at its best with 8 to 16."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How long does it take?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "About 45 minutes for 8 to 10 players, an hour to an hour and a quarter for 12 to 16, and an hour and a half to two hours for 20 to 24."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Do guests need to download an app?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No. Everyone plays in their phone’s web browser, with no app to install and no account to make."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How much does it cost?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "A Table costs £10 for one party of 8 to 24 players. It stays open for 48 hours from when the game starts."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is it suitable for a family Christmas?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "It’s made for adults. It needs 8 or more players who can keep a straight face and a secret. The theme is a poisoning each night, but there’s nothing gory on screen."
+   }
+  }
+ ]
+}

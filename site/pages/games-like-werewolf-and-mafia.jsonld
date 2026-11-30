@@ -1,0 +1,38 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a game like Werewolf that you play on your phones?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "The Betrayal is a hidden-role game like Werewolf and Mafia for 8 to 24 players. Every player has it on their own phone, which deals the roles, runs the night and takes the secret votes, so nobody has to be the narrator."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Do you need a narrator or moderator?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No. The phones run the game. The host’s phone has a button for the next part of the evening, and the host gets a secret role like everyone else."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How many players do you need?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "At least 8 and up to 24. For 5 to 7 players, a game like Avalon or One Night Ultimate Werewolf fits better."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is it free?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "On the website, a Table costs £10 for one party of 8 to 24 players, or £20 a month as a Regular. Werewolf and Mafia are free to play with a pack of cards."
+   }
+  }
+ ]
+}

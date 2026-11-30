@@ -25,7 +25,9 @@ BUILD=$(date -u +%Y%m%d%H%M%S)
 # the home page: sell, redeem a booking code, join a room (site/index.html, self-contained)
 # Google Tag Manager goes first in the head (site/gtm.html, at __GTM__) and straight after <body> (site/gtm-body.html, at
 # __GTM_BODY__) of the home page and every site page but /admin.
-awk -v b="$BUILD" '/\/\*__FONTS__\*\//{while((getline l < "src/fonts.css")>0) print l; next} /^__GTM__$/{while((getline l < "site/gtm.html")>0) print l; next} /^__APPBAR__$/{while((getline l < "site/appbar.html")>0) print l; close("site/appbar.html"); next} /^__GTM_BODY__$/{while((getline l < "site/gtm-body.html")>0) print l; next} {gsub("__BUILD__", b); print}' site/index.html > worker/public/index.html
+# __MODIFIED__ in its JSON-LD is the home page's last change (lastmod, below), for search and AI answer engines
+HOMEMOD=$(if [ -z "$(git status --porcelain -- site/index.html 2>/dev/null)" ] && m=$(git log -1 --format=%cs -- site/index.html 2>/dev/null) && [ -n "$m" ]; then echo "$m"; else date -u +%Y-%m-%d; fi)
+awk -v b="$BUILD" -v hm="$HOMEMOD" '/\/\*__FONTS__\*\//{while((getline l < "src/fonts.css")>0) print l; next} /^__GTM__$/{while((getline l < "site/gtm.html")>0) print l; next} /^__APPBAR__$/{while((getline l < "site/appbar.html")>0) print l; close("site/appbar.html"); next} /^__GTM_BODY__$/{while((getline l < "site/gtm-body.html")>0) print l; next} {gsub("__BUILD__", b); gsub("__MODIFIED__", hm); print}' site/index.html > worker/public/index.html
 # the legal, checkout and guide pages: site/pages/NAME.html in site/page.html → worker/public/NAME.html, served at /NAME.
 # Each starts with <!-- title: … --> (short name: nav, breadcrumbs; the <title> is "NAME · The Betrayal") and
 # <!-- desc: … -->; an optional <!-- fulltitle: … --> replaces the whole <title>. The head gets a BreadcrumbList, plus
@@ -39,7 +41,7 @@ firstmod() { m=$(git log --diff-filter=A --follow --format=%cs -- "$1" 2>/dev/nu
 longdate() { y=${1%%-*}; r=${1#*-}; m=${r%%-*}; d=${r#*-}; set -- January February March April May June July August September October November December; eval "echo ${d#0} \${${m#0}} $y"; }
 # the guides are Articles: dated in their JSON-LD (for search and AI answer engines, which favour current pages) and,
 # visibly, at the foot of the page
-ARTICLES=" rules traitors-at-home traitors-party-ideas party-games-for-large-groups "
+ARTICLES=" rules traitors-at-home traitors-game-app traitors-party-ideas party-games-for-large-groups party-games-by-group-size christmas-party-games office-christmas-party-games new-years-eve-party-games hen-and-birthday-party-games games-like-werewolf-and-mafia "
 for f in site/pages/*.html; do
   t=$(sed -n '1s/^<!-- title: \(.*\) -->$/\1/p' "$f"); d=$(sed -n 's/^<!-- desc: \(.*\) -->$/\1/p' "$f"); slug=$(basename "$f" .html)
   ft=$(sed -n 's/^<!-- fulltitle: \(.*\) -->$/\1/p' "$f"); [ -n "$ft" ] || ft="$t · The Betrayal"
@@ -70,9 +72,11 @@ done
   printf '</urlset>\n'
 } > worker/public/sitemap.xml
 # llms-full.txt for AI assistants: worker/public/llms.txt (hand-written) then the plain text of the rules and the guides
+# (ARTICLES, above), each headed by its address
 {
   cat worker/public/llms.txt
-  for slug in rules traitors-at-home traitors-party-ideas party-games-for-large-groups; do
+  for slug in $ARTICLES; do
+    [ "$slug" = traitors-game-app ] && continue # (the app guide stays out: the summaries describe the website's game; the owner's choice)
     printf '\n\n---\n\nSource: %s/%s\n\n' "$SITE" "$slug"
     awk '/^<(style|script)>/{skip=1} skip{if(/^<\/(style|script)>/)skip=0; next} /^<!-- /||/class="toc"/{next} {print}' "site/pages/$slug.html" |
       sed -e 's/<h1[^>]*>/# /; s/<h2[^>]*>/\n## /; s/<h3[^>]*>/\n### /; s/<li>/- /g; s/<dt>/- /g; s/<dd>/  /g; s/<\/tr>//g; s/<\/t[dh]>/ | /g' \

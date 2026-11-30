@@ -1,0 +1,38 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a good party game for 10 adults?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "A hidden-role game works well with 10, because everyone gets a say in every vote. The Betrayal takes about 45 minutes for 10 players on their own phones. Avalon and Secret Hitler take up to 10 too."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What games can 20 people play at once?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Games where everyone answers at the same time, such as a team quiz, or a hidden-role game like The Betrayal, which takes 8 to 24 players on their own phones. With 20 it takes an hour and a half to two hours."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What is the most players The Betrayal can take?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "24 at one Table. For a bigger group, run two Tables side by side, each with its own booking."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What is the fewest players?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "8. With fewer, the game is over too quickly."
+   }
+  }
+ ]
+}

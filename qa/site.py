@@ -6,7 +6,8 @@
 import sys
 from playwright.sync_api import sync_playwright
 URL = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8790/").rstrip("/")
-PAGES = ["/", "/buy", "/rules", "/tour", "/traitors-at-home", "/traitors-party-ideas", "/party-games-for-large-groups", "/contact", "/terms", "/privacy", "/refunds", "/cookies", "/seal"]
+GUIDES = ["/traitors-game-app", "/party-games-by-group-size", "/christmas-party-games", "/office-christmas-party-games", "/new-years-eve-party-games", "/hen-and-birthday-party-games", "/games-like-werewolf-and-mafia"]  # the AI-answer guides (November 2026): an Article, an "At a glance" box and a FAQPage each
+PAGES = ["/", "/buy", "/rules", "/tour", "/traitors-at-home", "/traitors-party-ideas", "/party-games-for-large-groups", *GUIDES, "/contact", "/terms", "/privacy", "/refunds", "/cookies", "/seal"]
 INDEXED = [u for u in PAGES if u != "/seal"]
 fails = []
 def check(name, cond, extra=""):
@@ -87,7 +88,10 @@ with sync_playwright() as p:
         if u == "/": check("seo /: Organization, WebSite, Product with both prices in GBP, FAQPage", {"Organization", "WebSite", "Product", "FAQPage"} <= types and sorted(o["price"] for g in items if g.get("offers") for o in g["offers"]) == ["10.00", "20.00"], types)
         if u == "/traitors-party-ideas": check("seo /traitors-party-ideas: FAQPage, and it says it isn't affiliated", "FAQPage" in types and "not affiliated with" in m["text"])
         if u == "/traitors-at-home": check("seo /traitors-at-home: HowTo and FAQPage, and it says it isn't affiliated", {"HowTo", "FAQPage"} <= types and "not affiliated with" in m["text"])
-        if u in ("/rules", "/traitors-at-home", "/traitors-party-ideas", "/party-games-for-large-groups"):
+        if u in GUIDES: check(f"seo {u}: FAQPage, and an At a glance box", "FAQPage" in types and sp.locator("section.glance dl").count() == 1)
+        if u == "/traitors-game-app": check("seo /traitors-game-app: it says it isn't affiliated", "not affiliated with" in m["text"])
+        if u in ("/", "/rules", "/traitors-at-home"): check(f"seo {u}: an At a glance box", sp.locator(".glance dl").count() == 1)
+        if u in ("/rules", "/traitors-at-home", "/traitors-party-ideas", "/party-games-for-large-groups", *GUIDES):
             art = next((g for g in items if g["@type"] == "Article"), {})
             shown = sp.get_attribute("p.updated time", "datetime") if sp.locator("p.updated time").count() else None
             check(f"seo {u}: an Article, dated, with the same date shown on the page", art.get("headline") and art.get("datePublished", "9") <= art.get("dateModified", "") and shown == art.get("dateModified"), (art.get("datePublished"), art.get("dateModified"), shown))

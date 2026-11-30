@@ -1,0 +1,46 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "Is there an app for playing a traitors game at home?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. The Betrayal is a traitors-style party game that runs on everyone’s own phone, for 8 to 24 players in one room. It works in any phone’s web browser, and there’s a free iPhone app too. It’s an original game, not the official one."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is it free?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "The iPhone app is free to download, and its free games show ads and use eight of the fifteen Trials. On the website, a Table costs £10 for one party, with every Trial and no ads."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does everyone need to download the app?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No. On the website nobody installs anything. Guests scan a QR code or go to thebetrayal.co.uk/join and type the Table code and their name."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does the host get to play?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. The host gets a secret role like everyone else. Their phone shows a button for the next part of the game, but never anyone else’s role."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How many traitors should there be?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "About one player in four or five. The Betrayal works out the number for your group, and never tells the players what it is."
+   }
+  }
+ ]
+}

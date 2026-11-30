@@ -1,0 +1,38 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a good New Year’s Eve party game for adults?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "One that everyone plays at once and that ends before midnight. For 8 to 24 adults, The Betrayal is a hidden-role game played on everyone’s phone. It takes 45 minutes to two hours, depending on how many play."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Can we start the game the day before New Year’s Eve?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. Everyone joins with the Table code, the host taps Start and everyone sees their secret role. The game then waits until the host begins the first round. The Table stays open for 48 hours from the Start."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What happens at midnight if the game is still going?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "The host taps Pause. Every clock stops until the host carries on, so you can count down and come back to the game."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How much does it cost?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "£10 for one Table, which is one game for 8 to 24 players. There’s nothing to download."
+   }
+  }
+ ]
+}
