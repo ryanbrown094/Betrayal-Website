@@ -6,7 +6,7 @@
 let PATH = location.pathname, CODE = ((PATH.match(/^\/[mt]\/([A-Za-z0-9]{6})/) || [])[1] || "").toUpperCase();
 const TOKKEY = "bt-m-" + CODE, REQKEY = "bt-mreq-" + CODE;
 const store = { get(k) { try { return localStorage.getItem(k) } catch (e) { return null } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (e) {} } };
-let SITE = location.host, tools = 0, peekList = null, narr = false, saidKey = "", saidBits = [], replaying = false, lastKey = "", tok = CODE ? store.get(TOKKEY) : null, V = null, off = 0, last = "", busy = false, toast = "", toastT = 0, rejoin = [], hostGone = false, away = [], myrole = 0, online = true, pollT = 0, vtag = "";
+let SITE = location.host, tools = 0, peekList = null, narr = false, saidKey = "", saidBits = [], replaying = false, lastKey = "", tok = CODE ? store.get(TOKKEY) : null, V = null, off = 0, last = "", busy = false, toast = "", toastT = 0, rejoin = [], hostGone = false, away = [], myrole = 0, online = true, pollT = 0, vtag = "", ROOM = null, lostAs = "", lostWhy = "", pollBusy = false, pollAt = 0;
 const TESTGAME = location.hash === "#create-bots" || (() => { try { return sessionStorage.getItem("bt-test-" + CODE) === "1"; } catch (e) { return false; } })();
 let screen = /^#replay-/.test(location.hash) ? "replay" : !CODE ? "join" : /^#create/.test(location.hash) ? "create" : location.hash === "#tv" || (PATH.startsWith("/t/") && !tok && innerWidth >= 700) ? "tv" : PATH.startsWith("/t/") && !tok ? "choose" : tok ? "play" : "join";
 const isTV = () => screen === "tv" || (screen === "replay" && location.hash === "#replay-tv");
@@ -42,7 +42,7 @@ function crumb(k, m, extra) {
 function flushEv(beacon) {
   clearTimeout(evT); evT = 0;
   if (!CODE || !evQ.length || !/^https?:$/.test(location.protocol)) return;
-  const url = "/api/g/" + CODE + "/events", body = JSON.stringify({ device: DEVICE, host: !isTV(), build: BUILDV, events: evQ.splice(0, 80) }); // well under the server's 32 KB a batch
+  const url = "/api/g/" + CODE + "/events", body = JSON.stringify({ device: DEVICE, host: !isTV() && !!(V && V.me && V.me.director), role: isTV() ? "tv" : V && V.me ? (V.me.director ? "host" : "player") : "phone", build: BUILDV, events: evQ.splice(0, 80) }); // well under the server's 32 KB a batch
   if (evQ.length) evT = setTimeout(flushEv, 1000);
   if (beacon && navigator.sendBeacon) { navigator.sendBeacon(url, new Blob([body], { type: "application/json" })); return; }
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
@@ -91,13 +91,21 @@ async function sendReport() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// every request gives up after eight seconds: one that stalls (a phone between networks) would otherwise hold up every
+// later tap (send waits on it) or stop the polling, and the screen would freeze. Nothing is sent again by itself
+const TIMEOUT = 8000;
 async function api(path, body) {
-  const r = await fetch("/api/g/" + (CODE || body.code) + "/" + path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(tok ? { "X-Tok": tok } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
-  const j = await r.json().catch(() => ({ error: "The game’s server didn’t answer properly. Try again in a moment." }));
-  return { ok: r.ok, status: r.status, j };
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null, to = ctl ? setTimeout(() => ctl.abort(), TIMEOUT) : 0;
+  try {
+    const r = await fetch("/api/g/" + (CODE || body.code) + "/" + path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(tok ? { "X-Tok": tok } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
+    const j = await r.json().catch(() => ({ error: "The game’s server didn’t answer properly. Try again in a moment." }));
+    return { ok: r.ok, status: r.status, j };
+  } catch (e) { if (e && e.name === "AbortError") { const t = new Error("no answer in " + TIMEOUT / 1000 + "s"); t.slow = true; throw t; } throw e; }
+  finally { clearTimeout(to); }
 }
 function take(j) {
   if (j.now) off = j.now - Date.now();
+  if (j.room) ROOM = j.room;
   // the reply's tag names exactly this view (none: send no tag); "nothing new" at a newer version moves V on to it
   if (j.view) { V = j.view; off = V.now - Date.now(); vtag = j.tag || ""; }
   else if (j.same && j.ver && V) V.ver = j.ver;
@@ -109,34 +117,54 @@ function take(j) {
   const me = V && V.me, who = me ? (me.director ? "host " : "player ") + me.id : "";
   if (who && who !== whoSent) { whoSent = who; crumb("who", who + " · " + me.name); }
 }
+// this phone's place went to another phone (or the host took it off the lobby's list): the server says so (lost), or
+// its view has no "me". Say so plainly and offer to come back in by name, rather than "Connecting…" for ever
+function lostPlace(j) {
+  if (V && V.me) lostAs = V.me.name;
+  lostStarted = !!V && V.phase !== "lobby";
+  lostWhy = j && j.moved ? "moved" : "gone"; crumb("net", "lost its place" + (lostWhy === "moved" ? " to another phone" : ""));
+  tok = null; store.set(TOKKEY, null); V = null; vtag = ""; reclaim = ""; toast = ""; screen = "join";
+}
 async function poll() {
   clearTimeout(pollT);
+  if (pollBusy) return; // one at a time: the one on its way sets the next
   if (screen === "play" || screen === "tv" || screen === "wait") {
+    pollBusy = true; pollAt = Date.now();
     try {
       if (screen === "wait") {
         const r = await api("m/join", { req: store.get(REQKEY) });
-        if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); store.set(REQKEY, null); screen = "play"; }
+        if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); lostWhy = ""; store.set(REQKEY, null); screen = "play"; }
         else if (r.j.gone) { store.set(REQKEY, null); screen = "join"; say(r.j.error, true); }
       } else {
-        const r = await api("m?v=" + (V ? V.ver : "") + "&me=" + (V && V.me ? V.me.id : "") + (V && vtag ? "&t=" + vtag : ""));
+        // (once the Table has closed, a "nothing new" needs the tag, which covers the room: time added reopens it)
+        const r = await api("m?v=" + (V && !closed() ? V.ver : "") + "&me=" + (V && V.me ? V.me.id : "") + (V && vtag ? "&t=" + vtag : ""));
         if (r.j.none) { if (r.j.classic) return (location.href = "/t/" + CODE); V = null; screen = screen === "tv" ? "tv" : "nogame"; }
+        else if (screen === "play" && tok && (r.j.lost || (r.j.view && !r.j.view.me))) lostPlace(r.j);
         else take(r.j);
       }
       if (!online) crumb("net", "reconnected");
       online = true;
     } catch (e) { if (online) crumb("net", "lost the game: " + (e.message || e)); online = false; }
+    finally { pollBusy = false; pollAt = Date.now(); }
     draw();
   }
   const it = V && V.trial && V.trial.item, fast = it && it.k === "snap" && it.stage === "open";
   pollT = setTimeout(poll, fast ? 350 : document.hidden ? 4000 : 1200);
 }
+// and if the polling ever stops (a redraw that threw before the next was set), it starts again
+setInterval(() => { if ((screen === "play" || screen === "tv" || screen === "wait") && !pollBusy && Date.now() - pollAt > 15000) poll(); }, 5000);
 async function send(a) {
   if (busy) return; busy = true; document.body.classList.add("busy"); pressing(true);
   try {
     const r = await api("m/act", a);
-    if (r.j.lost) { tok = null; store.set(TOKKEY, null); screen = "join"; say("This phone lost its place. Type your name to ask the host to let you back in.", true); }
+    if (r.j.lost) lostPlace(r.j);
     else { take(r.j); if (r.j.error) { crumb("act", (a.a || "") + (a.a === "tool" ? " " + a.v : "") + ": " + r.j.error); say(r.j.error, true); } }
-  } catch (e) { crumb("net", (a.a || "") + " didn’t reach the game"); say("This phone can’t reach the game. Check it’s online, then try again.", true); }
+  } catch (e) {
+    // (not sent again: it may have arrived, and the next poll shows whether it did)
+    if (e && e.slow) { crumb("net", (a.a || "") + " had no answer in time"); say("The game didn’t answer in time. Your tap may still have counted, so check the screen before you tap again.", true); }
+    else { crumb("net", (a.a || "") + " didn’t reach the game"); say("This phone can’t reach the game. Check it’s online, then try again.", true); }
+    setTimeout(poll, 0);
+  }
   busy = false; document.body.classList.remove("busy"); pressing(false); draw();
 }
 function say(t, err) { toast = t ? (err ? "!" : "") + t : ""; clearTimeout(toastT); if (t) toastT = setTimeout(() => { toast = ""; draw(); }, 5000); draw(); }
@@ -277,11 +305,15 @@ function paintPot(root) {
 // ---------------------------------------------------------------------------------------------------------------
 // before the game: join, create, choose
 const brand = (m) => `<div class="brand">${ART.crest()}<div class="t">The Betrayal</div><div class="m">${m || "modern"}</div></div>`;
+// a phone that lost its place (lostPlace): what happened, and the way back in by name
+const lostHead = () => (lostWhy === "moved" ? `<h2>Your place moved to another phone</h2><p class="sub">Your place in this game${lostAs ? ", as <b>" + esc(lostAs) + "</b>," : ""} is now on another phone or browser, so this phone has stopped. If that wasn’t you, or you’d rather play here, come back in with your name.${lostStarted ? " The host will be asked to let you in." : ""}</p>`
+  : `<h2>This phone isn’t in the game any more</h2><p class="sub">The host may have taken you off the list, or your place moved to another phone. You can come back in with your name.</p>`);
+let lostStarted = false;
 function joinScreen() {
-  return `${brand()}<div class="card fade"><h2>Join a game</h2><p class="sub">Everyone plays on their own phone. Your secret role is only ever shown on your own screen.</p>
+  return `${brand()}<div class="card fade">${lostWhy ? lostHead() : `<h2>Join a game</h2><p class="sub">Everyone plays on their own phone. Your secret role is only ever shown on your own screen.</p>`}
   <div class="stack">${CODE ? `<p>Table <b class="num">${CODE}</b></p>` : `<div><label class="l" for="code">Table code</label><input class="f code" id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123" enterkeyhint="next"></div>`}
-  <div><label class="l" for="name">Your name</label><input class="f" id="name" maxlength="14" autocomplete="given-name" placeholder="What your friends call you" enterkeyhint="go"${CODE ? " autofocus" : ""}></div>
-  ${btn("Join", "join", null, "big")}${reclaim ? `<p class="small">If you’re ${esc(reclaim)} and joined before on another phone or browser, you can carry on from where you were.</p>${btn("That’s me. Carry on as " + esc(reclaim), "reclaim", null, "dark")}` : ""}</div>${msg()}</div>`;
+  <div><label class="l" for="name">Your name</label><input class="f" id="name" maxlength="14" autocomplete="given-name" placeholder="What your friends call you" enterkeyhint="go"${lostAs ? ` value="${esc(lostAs)}"` : ""}${CODE ? " autofocus" : ""}></div>
+  ${btn(lostWhy ? "Come back in" : "Join", "join", null, "big")}${reclaim ? `<p class="small">If you’re ${esc(reclaim)} and joined before on another phone or browser, you can carry on from where you were.</p>${btn("That’s me. Carry on as " + esc(reclaim), "reclaim", null, "dark")}` : ""}</div>${msg()}</div>`;
 }
 let reclaim = ""; // the name this phone was told is taken by a phone that has gone quiet: it may be this person's own
 function createScreen() {
@@ -331,7 +363,7 @@ function quick(me) {
 const topBar = (me) => `<div class="top"><span class="me">${seal(me.id)}<span class="nm">${esc(me.name)}</span>${me.director ? `<i class="hosttag">host</i>` : ""}</span><span class="row" style="flex:none;gap:12px"><span class="pot num">${["lobby", "oath", "roles"].includes(V.phase) ? "Table " + CODE : "Purse " + V.pot}</span>${me.director && screen !== "replay" && !V.paused && !["lobby", "end"].includes(V.phase) ? `<button class="btn ghost sm tbtn" data-a="pause" aria-label="Pause the game"><span class="pz" aria-hidden="true"><i></i><i></i></span><span class="lbl">Pause</span></button>` : ""}${me.director && screen !== "replay" ? `<button class="btn ghost sm tbtn" data-a="tools" aria-label="Host tools">${tools ? "Close" : "Tools"}</button>` : ""}</span></div>`;
 function phone0(me, body) {
   return `${topBar(me)}
-  ${rejoinCard()}${takeOverCard()}${awayCard(me)}${!me.alive && !["lobby", "oath", "roles", "end", "dawn", "reveal"].includes(V.phase) && !(V.trial && V.trial.key === "statue") ? `<div class="banner ghost">${ico("ghost")}<span>You’re a Ghost: out of the game, but still watching. You can say who you think should go, and play most Trials for the Ghosts’ own score.</span></div>` : ""}
+  ${closeCard(me)}${rejoinCard()}${takeOverCard()}${awayCard(me)}${!me.alive && !["lobby", "oath", "roles", "end", "dawn", "reveal"].includes(V.phase) && !(V.trial && V.trial.key === "statue") ? `<div class="banner ghost">${ico("ghost")}<span>You’re a Ghost: out of the game, but still watching. You can say who you think should go, and play most Trials for the Ghosts’ own score.</span></div>` : ""}
   ${holdings(me)}${["lobby", "oath", "roles", "end"].includes(V.phase) ? "" : `<div class="row" style="justify-content:flex-end;margin:-4px 0 10px">${btn("Your role", "myrole1", null, "ghost sm")}</div>`}
   ${toast ? `<div class="banner" role="status"><span>${esc(toast.replace(/^!/, ""))}</span></div>` : ""}
   <div data-k="${V.phase}.${V.trial ? V.trial.stage + V.trial.i + (V.trial.item ? V.trial.item.stage : "") : ""}">${body}</div>${online ? "" : `<div class="live">Reconnecting…</div>`}${pauseBox(me)}`;
@@ -360,8 +392,29 @@ function rejoinCard() {
   if (!rejoin.length) return ""; // the server sends requests only to phones that may answer them
   return rejoin.map((r) => `<div class="card hot"><p><b>${esc(r.name)}</b> is asking to come back in on a new phone. Only let them in if it’s really them.</p><div class="row">${btn("Let them in", "letin", r.id, "sm")}${btn("Keep them out", "keepout", r.id, "ghost sm")}</div></div>`).join("");
 }
+// when the Table closes (room.expires, from the server): the game stops there and nobody can answer. The host sees the
+// time in the lobby and in Tools, and everyone sees it in the last six hours, with how to add time where there's a way:
+// a website booking's booker is emailed a day into the game with a link to add 24 hours (room.mail)
+const closed = () => !!ROOM && (ROOM.expired || (!!ROOM.expires && now() > ROOM.expires));
+const whenText = (t) => { const d = new Date(t); return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + " on " + d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }); };
+const leftText = (ms) => (ms < 3600000 ? plural(Math.max(1, Math.round(ms / 60000)), "minute") : "about " + plural(Math.round(ms / 3600000), "hour"));
+function closeCard(me) {
+  if (!ROOM || !ROOM.expires || screen === "replay" || (V && V.phase === "end")) return "";
+  const lobby = V && V.phase === "lobby";
+  if (closed()) return `<div class="card hot"><p><b>This Table has closed</b>, so the game has stopped where it was. Nobody can answer or vote any more.${ROOM.mail ? lobby ? " The person who booked it will get an email from us, with a link to ask for a new day to play." : " The person who booked it can add 24 hours for free, once. The link is in the email we sent them a day into the game." : ""}</p></div>`;
+  const left = ROOM.expires - now();
+  if (left > 6 * 3600000 || (lobby && ROOM.waiting && !(me && me.director))) return "";
+  if (lobby && ROOM.waiting) return `<div class="card hot"><p>Start the game within ${leftText(left)}, before ${esc(whenText(ROOM.expires))}. Otherwise this Table closes.</p></div>`;
+  return `<div class="card hot"><p>This Table closes in ${leftText(left)}, at ${esc(whenText(ROOM.expires))}. Then the game stops, and nobody can answer or vote.${me && me.director && ROOM.mail ? " To add 24 hours for free, the person who booked it can use the link in the email we sent them a day into the game." : ""}</p></div>`;
+}
+// the host's line about time, in the lobby and in Tools
+function closesLine() {
+  if (!ROOM || !ROOM.expires || closed()) return "";
+  if (ROOM.waiting && V.phase === "lobby") return `<p class="small">Once you start, you have ${plural(ROOM.hours || 48, "hour")} to finish the game. Start before ${esc(whenText(ROOM.expires))}, or this Table closes.</p>`;
+  return `<p class="small">This Table closes at ${esc(whenText(ROOM.expires))}. Then the game stops where it is.</p>`;
+}
 // the host stopped the clocks: everything waits, and nothing can be answered, until they carry on
-const pauseBox = (me) => (!V.paused ? "" : `<div class="pausebox" role="dialog" aria-label="Paused"><div><h1>The game is paused</h1><p class="sub">${me && me.director ? "Every clock has stopped, and nobody can answer until you carry on. Tap Carry on when everyone is ready." : "Every clock has stopped, so nobody runs out of time. " + esc(V.director ? V.director.name : "The host") + " will start the game again soon."}</p>${me && me.director && screen !== "replay" ? btn("Carry on", "pause", "off", "big") + `<div style="height:10px"></div>` + btn("Host tools", "tools", null, "ghost sm") : ""}${me && !["lobby", "oath", "roles", "end"].includes(V.phase) ? `<div style="height:10px"></div>` + btn("Your role", "myrole1", null, "ghost sm") : ""}${me && screen !== "replay" ? `<div style="text-align:left;margin-top:16px">${rejoinCard()}</div>` : ""}</div></div>`); // requests to come back in are answered here too: a lost host may be let back in while paused // the same on every phone: a Forsworn's chat is behind it, as at any other time
+const pauseBox = (me) => (!V.paused ? "" : `<div class="pausebox" role="dialog" aria-label="Paused"><div>${closeCard(me)}<h1>The game is paused</h1><p class="sub">${me && me.director ? "Every clock has stopped, and nobody can answer until you carry on. Tap Carry on when everyone is ready." : "Every clock has stopped, so nobody runs out of time. " + esc(V.director ? V.director.name : "The host") + " will start the game again soon."}</p>${me && me.director && screen !== "replay" ? btn("Carry on", "pause", "off", "big") + `<div style="height:10px"></div>` + btn("Host tools", "tools", null, "ghost sm") : ""}${me && !["lobby", "oath", "roles", "end"].includes(V.phase) ? `<div style="height:10px"></div>` + btn("Your role", "myrole1", null, "ghost sm") : ""}${me && screen !== "replay" ? `<div style="text-align:left;margin-top:16px">${rejoinCard()}</div>` : ""}</div></div>`); // requests to come back in are answered here too: a lost host may be let back in while paused // the same on every phone: a Forsworn's chat is behind it, as at any other time
 const dirCard = (inner) => (V.me.director ? `<div class="card dir">${inner}</div>` : "");
 const LINES = ["Watch who talks the most.", "Someone here swore the Oath and didn’t mean it.", "A quiet player is a careful player.", "Nobody here is as calm as they look.", "Who looked away just then?"];
 const waitHost = () => (V.me.director ? "" : `<div class="waiting">${ART.crest()}<p>Waiting for ${esc(V.director ? V.director.name : "the host")}</p><em>${LINES[(V.round + V.phase.length) % LINES.length]}</em></div>`);
@@ -405,9 +458,11 @@ function lobby(me) {
   <details class="more"${(o.prizes || []).length ? " open" : ""}><summary>Better prizes for a fuller Purse</summary><p class="small">You can leave these empty. If the Loyal win, a fuller Purse wins them a better prize. If the Forsworn win, it works the other way round: the emptier the Purse, the better their prize. Nobody sees these prizes until the end.</p>
   <label class="l" for="tier1">At a half-full Purse</label><input class="f" id="tier1" maxlength="80" placeholder="e.g. a big box of chocolates" value="${esc(((o.prizes || []).find((x) => x.at === 0.5) || {}).what || "")}" data-tier="1">
   <div style="height:8px"></div><label class="l" for="tier2">At a full Purse</label><input class="f" id="tier2" maxlength="80" placeholder="e.g. dinner out" value="${esc(((o.prizes || []).find((x) => x.at === 1) || {}).what || "")}" data-tier="1"></details>
+  <label class="l" style="margin-top:12px">Talking time</label><div class="grid3">${[["short", "Short"], ["normal", "Normal"], ["long", "Long"]].map(([v, t]) => `<button class="btn ${(o.talk || "normal") === v ? "on" : "dark"} sm" data-a="opt" data-k="talk" data-v="${v}">${t}</button>`).join("")}</div>
+  <p class="small">Before each vote, the table talks about who to vote out for ${{ short: "20 seconds a player, and three minutes at most", long: "45 seconds a player, and six minutes at most", normal: "30 seconds a player, and four minutes at most" }[o.talk || "normal"]}.</p>
   <label class="l" style="margin-top:12px">Twists</label>${two("twists", [true, "On"], [false, "Off"])}
   <p class="small">${o.twists ? "Twists are surprises that each come once in the evening: the Casting Vote, the Temptation, the Crown, and the Confessor in the final. Each phone explains them when they happen." : "No twists, for a simpler game. This is good for a first game."}</p>
-  <div style="height:12px"></div>${btn(n < 8 ? `Waiting for ${plural(8 - n, "more player")}` : `Start with ${n} players`, "start", null, "big", n < 8 ? " disabled" : "")}
+  ${closesLine()}<div style="height:12px"></div>${btn(n < 8 ? `Waiting for ${plural(8 - n, "more player")}` : `Start with ${n} players`, "start", null, "big", n < 8 ? " disabled" : "")}
   <p class="small center">A TV is optional. To use one, open <b>${esc(SITE)}/t/${CODE}</b> on a laptop connected to the TV, or cast it from there.</p></div>`;
   return h + reportLink();
 }
@@ -446,7 +501,7 @@ function toolScreen(me) {
   if (!["lobby", "end"].includes(V.phase)) add("End the game now", "end", "Shows everyone’s role and scores the game as it stands, so if any Forsworn are still in, they win.");
   const others = V.players.filter((p) => p.id !== me.id);
   const people2 = (a) => `<div class="pick ${pickCls()}">${others.map((p) => `<button data-a="tool" data-v="${a}" data-who="${p.id}">${ART.seal(p)}<span class="nm">${esc(p.name)}</span></button>`).join("")}</div>`;
-  return `<h2>Host tools</h2><p class="sub">Use these if something goes wrong. None of them shows you anyone’s role, except the very last one.</p>
+  return `<h2>Host tools</h2><p class="sub">Use these if something goes wrong. None of them shows you anyone’s role, except the very last one.</p>${closesLine()}
   <div class="stack">${list.join("") || `<p class="small">There’s nothing to fix right now.</p>`}</div>
   <details class="more"><summary>Take someone out of the game</summary><p class="small">Use this if someone is ill or has to go home. They leave the game for good, and nobody is told their role.</p>${people2("remove")}</details>
   <details class="more"><summary>Make someone else the host</summary><p class="small">Their phone gets these controls, and yours loses them.</p>${people2("host")}</details>
@@ -678,7 +733,7 @@ function tvScreen() {
   const url = esc(SITE) + "/join";
   const top = (V.test ? `<div class="tvtop" style="justify-content:center;color:var(--blood2)">test game · bots</div>` : "") + `<div class="tvtop"><span>${esc(V.title || "The Betrayal")} · ${V.final ? "the final" : V.round ? "round " + V.round : "table " + CODE}</span><span class="pot num">${V.phase === "lobby" ? "" : "Purse " + V.pot}</span></div>`;
   const btns = screen === "replay" ? "" : `<div class="tvbtns">${btn(typeof AC !== "undefined" && AC && !muted ? "Mute" : "Turn on sound", "sndtv", null, "ghost sm")}${"speechSynthesis" in window ? btn(narr ? "Narrator: on" : "Narrator: off", "narr", null, "ghost sm") : ""}</div>`;
-  return top + btns + pauseBox(null) + `<div class="tvmain" data-k="${V.phase}.${V.trial ? V.trial.stage + V.trial.i + (V.trial.item ? V.trial.item.stage : "") : ""}">${tvBody(url)}</div>`;
+  return top + btns + pauseBox(null) + (closed() && screen !== "replay" ? `<div class="tvtop" style="justify-content:center;color:var(--blood2)">This Table has closed, so the game has stopped</div>` : "") + `<div class="tvmain" data-k="${V.phase}.${V.trial ? V.trial.stage + V.trial.i + (V.trial.item ? V.trial.item.stage : "") : ""}">${tvBody(url)}</div>`;
 }
 function tvPeople(mark, roles, cls) { const n = V.players.length, per = Math.ceil(n / (n > 16 ? 3 : n > 8 ? 2 : 1)); return `<div class="tvpeople ${n > 16 ? "many" : ""} ${cls || ""}" style="--per:${per}">${V.players.map((p) => `<div class="p ${p.alive ? "" : "dead"} ${mark && mark(p) ? "ok" : ""} ${roles && p.role === "f" ? "f" : ""}"${mark && mark(p) ? ` data-fx="ok${p.id}"` : ""}>${ART.seal(p)}<span>${esc(p.name)}</span>${roles && p.role ? `<em class="${p.role === "f" ? "" : "l"}"${V.phase === "unmask" ? ` data-fx="um${p.id}"` : ""}>${p.role === "f" ? "forsworn" : "loyal"}</em>` : ""}</div>`).join("")}</div>`; }
 // the Purse as a meter, with the prize tiers marked
@@ -828,7 +883,7 @@ document.addEventListener("click", async (e) => {
   if (a === "ansf") { const x = document.getElementById(v); if (!x || !x.value.trim()) return say("Type an answer first.", true); const val = x.value.trim(); x.value = ""; return send({ a: "ans", v: val }); }
   if (a === "out") return send({ a, who: b.dataset.who });
   if (a === "ack") peek = false;
-  if (a === "start" && !confirm("Start the game? Nobody else can join after this.")) return;
+  if (a === "start" && !confirm("Start the game? Nobody else can join after this." + (ROOM && ROOM.waiting ? " You then have " + plural(ROOM.hours || 48, "hour") + " to finish it." : ""))) return;
   if (a === "again" && !confirm("Start a new game with the same players?")) return;
   if (a === "takeover" && !confirm("Take over as host? Your phone will get the buttons that move the game on.")) return;
   if (a === "sleep") return send({ a: "sleep" });
@@ -856,14 +911,14 @@ async function doJoin(mine) {
   let pass = ""; try { pass = sessionStorage.getItem("bt-pass-" + CODE) || ""; } catch (e) {}
   if (pass) try {
     const h = await api("m/create", { name, pass });
-    if (h.j.tok) { tok = h.j.tok; store.set(TOKKEY, tok); take(h.j); screen = "play"; toast = ""; draw(); return poll(); }
+    if (h.j.tok) { tok = h.j.tok; store.set(TOKKEY, tok); lostWhy = ""; take(h.j); screen = "play"; toast = ""; draw(); return poll(); }
     if (h.j.busy) return hostBusy(h.j.error, () => doJoin(mine));
   } catch (e) {}
   try {
     const r = await api("m/join", mine === true ? { name, reclaim: true } : { name });
     reclaim = (r.j.error && r.j.reclaim) || "";
     if (r.j.none) { if (r.j.classic) { location.href = "/t/" + CODE; return; } return say("This Table hasn’t been opened yet. The host needs to open it first.", true); }
-    if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); take(r.j); screen = "play"; toast = ""; draw(); return poll(); }
+    if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); lostWhy = ""; take(r.j); screen = "play"; toast = ""; draw(); return poll(); }
     if (r.j.req) { store.set(REQKEY, r.j.req); screen = "wait"; toast = ""; draw(); return poll(); }
     say(r.status === 404 ? "There’s no Table with that code. Check it and try again." : r.j.error || "That didn’t work. Please try again.", true);
   } catch (e) { say("This phone can’t reach the game. Check it’s online, then try again.", true); }
@@ -882,7 +937,7 @@ async function doCreate() {
   say("Opening…");
   try {
     const r = await api("m/create", TESTGAME ? { name, pass, test: true, bots: +(($("#nbots") || {}).value || 8) } : { name, pass });
-    if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); take(r.j); screen = "play"; toast = ""; history.replaceState(null, "", "/m/" + CODE); draw(); return poll(); }
+    if (r.j.tok) { tok = r.j.tok; store.set(TOKKEY, tok); lostWhy = ""; take(r.j); screen = "play"; toast = ""; history.replaceState(null, "", "/m/" + CODE); draw(); return poll(); }
     if (r.j.busy) return hostBusy(r.j.error, doCreate); // the host's game is still open elsewhere: tried again here in a moment
     if (r.j.mode === "modern") { history.replaceState(null, "", "/m/" + CODE); screen = tok ? "play" : "join"; draw(); return tok ? poll() : say(r.j.error, true); }
     say(r.j.error || "That didn’t work. Please try again.", true);

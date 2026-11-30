@@ -261,6 +261,50 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   check("…and takes it when it says it's them: still one Sam, on the new phone, and the old phone has lost its place", s4 === 200 && !!took.tok && took.tok !== sam.tok && took.view.me.name === "Sam" && took.view.players.length === 2 && !old.view.me, [s4, took.error]);
   Date.now = real;
 }
+// a phone whose place went elsewhere is told so on every reply (lost, and moved when another phone has it), so it never
+// waits on "Connecting…"; a phone taken off the lobby's list is told it's lost too. The room's code isn't a name
+{
+  const { mem, DO } = await mk("1"), real = Date.now; let skew = 0; Date.now = () => real() + skew;
+  const post = async (path, body, tok) => { const r = await req(DO, "POST", "/api/m/" + path, tok ? { "X-Tok": tok } : null, body); return [r.status, await r.json()]; };
+  const get = async (tok, q) => (await req(DO, "GET", "/api/m" + (q || ""), { "X-Tok": tok })).json();
+  const [, host] = await post("create", { name: "Ann" }), [, sam] = await post("join", { name: "Sam" }), [, tia] = await post("join", { name: "Tia" });
+  const [sc, code] = await post("join", { name: "testrm" });
+  check("Modern: the room's code as a name is refused, and says why", sc === 400 && /Table code/.test(code.error) && mem.get("modern").players.length === 3, code);
+  const [tc, tv] = await post("join", { name: "The TV" });
+  check("…and 'The TV', pointing at the TV page", tc === 400 && /\/t\/TESTRM/.test(tv.error), tv);
+  const before = await get(sam.tok);
+  skew = 25000; await get(host.tok);
+  await post("join", { name: "Sam", reclaim: true });
+  const full = await get(sam.tok), same = await get(sam.tok, "?v=" + mem.get("modern").ver + "&me="), act = await post("act", { a: "opts", opts: {} }, sam.tok);
+  check("…a phone whose place moved to another phone is told so, in a full reply, a 'nothing new' one and an action's", !before.lost && full.lost === true && full.moved === true && !full.view.me && same.lost === true && same.moved === true && act[0] === 403 && act[1].lost === true && act[1].moved === true, [full.lost, full.moved, same, act]);
+  await post("act", { a: "tool", v: "remove", who: mem.get("modern").players.find((p) => p.name === "Tia").id }, host.tok);
+  const gone = await get(tia.tok), hostv = await get(host.tok), tvv = await (await req(DO, "GET", "/api/m")).json();
+  check("…one taken off the lobby's list is lost, not moved; the host's phone and the TV are neither", gone.lost === true && !gone.moved && !hostv.lost && !tvv.lost, [gone.lost, gone.moved, hostv.lost, tvv.lost]);
+  // the device trail: Modern's page says whether it's the host's phone, a player's or the TV (it used to say host for every phone)
+  for (const [device, host, role] of [["h", true, "host"], ["p", false, "player"], ["t", false, "tv"]]) await req(DO, "POST", "/api/events", {}, { device, host, role, events: [{ t: Date.now(), k: "view", m: "lobby" }] });
+  const rows = (await (await req(DO, "GET", "/_admin/events")).json()).events, by = (d) => rows.find((x) => x.device === d) || {};
+  check("…the device trail keeps each phone's role: the host's, a player's, the TV", by("h").host === true && by("h").role === "host" && by("p").host === false && by("p").role === "player" && by("t").role === "tv" && !by("t").app, rows.slice(-3));
+  Date.now = real;
+}
+// a Table that closes mid-game stands still: reads don't move its clocks on (a quiz once played itself out), and every
+// reply says it has closed. A website booking's room says its booker has an email with a link to add time (mail)
+{
+  const go = async (close) => {
+    const mem = new Map(), DO = new GameState({ storage: store(mem) }, { BUILD: "1" });
+    await DO.fetch(new Request("http://x/_init", { method: "POST", body: JSON.stringify({ room: "CLOSRM", expires: Date.now() + 48 * 3600e3, pass: passKey("OATH-HJKM-NPQR") }) }));
+    const host = await (await req(DO, "POST", "/api/m/create", {}, { name: "Ann", pass: "OATH-HJKM-NPQR" })).json();
+    for (const n of ["Ben", "Cat", "Dan", "Eve", "Fay", "Gus", "Hal"]) await req(DO, "POST", "/api/m/join", {}, { name: n });
+    const st = mem.get("modern"); st.phase = "talk"; st.vote = { stage: "talk", talkEnd: Date.now() - 1000, ballots: {}, calls: {}, round: 1 }; st.players.forEach((p, i) => (p.role = i < 2 ? "f" : "l")); mem.set("modern", st);
+    if (close) mem.set("meta", { ...mem.get("meta"), expires: Date.now() - 1 });
+    const r = await (await req(DO, "GET", "/api/m", { "X-Tok": host.tok })).json();
+    return { phase: mem.get("modern").phase, room: r.room };
+  };
+  const open = await go(false), shut = await go(true);
+  check("Modern: an open Table's clocks run on with each read (the talk ends, the vote opens)", open.phase === "vote" && open.room.expired === false && open.room.mail === true, open);
+  check("…a closed one stands still where it was, and says it has closed", shut.phase === "talk" && shut.room.expired === true, shut);
+  const { DO: free } = await mk("1"); await req(free, "POST", "/api/m/create", {}, { name: "Ann" });
+  check("…a room with no booking (master code, open access) has no booker's email to point to", !(await (await req(free, "GET", "/api/m")).json()).room.mail);
+}
 // the host is told whose phone has been quiet a minute (it would hold every clock), in every reply, "nothing new" too;
 // nobody else is told, and not before the room has been awake a minute (it hasn't heard from the phones yet)
 {
