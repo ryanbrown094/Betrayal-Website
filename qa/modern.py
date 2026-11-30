@@ -169,7 +169,8 @@ with sync_playwright() as p:
     check("…the host has no dawn button (it's in Tools)", host.locator("[data-a=dawnNow]").count() == 0)
     (phones[F[0]].locator("details.whisp[open]").count() or phones[F[0]].click("details.whisp summary")); tv.wait_for_timeout(1500); tvpoll["samever"] = 0; phones[F[0]].click("[data-a=whisper]:has-text('Vote with me tomorrow')")
     check("…and whisper to each other, which nobody else sees", until(lambda: "Vote with me tomorrow" in phones[F[1]].inner_text("#app")) and "Vote with me" not in phones[L[0]].inner_text("#app") and "Vote with me" not in tv.inner_text("#tvapp"))
-    check("…the TV's polls say what it has, and a move it can't see (the whisper) is answered 'nothing new', not its whole screen again", until(lambda: tv.wait_for_timeout(100) or tvpoll["samever"] > 0, 5)  # (waiting in Playwright lets the TV's replies through; time.sleep alone froze the count) and tvpoll["t"] > 0, tvpoll)
+    # (waiting in Playwright lets the TV's replies through; time.sleep alone froze the count)
+    check("…the TV's polls say what it has, and a move it can't see (the whisper) is answered 'nothing new', not its whole screen again", until(lambda: tv.wait_for_timeout(100) or tvpoll["samever"] > 0, 5) and tvpoll["t"] > 0, tvpoll)
     vi = L[0]; victim = NAMES[vi]
     for f in F: until(lambda: phones[f].locator(f"[data-a=pick]:has-text('{victim}')").count(), 10); phones[f].click(f"[data-a=pick]:has-text('{victim}')")
     for i, q in enumerate(phones):
