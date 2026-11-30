@@ -66,6 +66,15 @@ with sync_playwright() as p:
     check("…and last words arriving don't stamp it again", ct is not None and ct >= 450, ct)
     show(ph, "night"); ph.wait_for_timeout(100)
     check("night falls: the sky darkens by opacity", ph.evaluate("() => document.body.classList.contains('night') && document.querySelector('.fx-night').getAnimations().length > 0") and not ph.evaluate(OTHER), ph.evaluate(OTHER))
+    # a Whisper: the chosen player's phone moves just as another's, and their offer waits, still, behind a tap
+    shapes = {}
+    for k in ("offer-other", "offer-chosen"):
+        ph.reload(); ph.wait_for_timeout(300); show(ph, k); ph.wait_for_timeout(150); shapes[k] = sorted(set(ph.evaluate(SHAPE.replace("el.tagName]", "el.tagName, el.className]"))))
+    # (the page's own motion; the sky behind it falls on every phone alike, and its start races the page's)
+    check("a Whisper: the chosen player's phone moves just as another Loyal phone does", [x for x in shapes["offer-other"] if "fx-" not in x] == [x for x in shapes["offer-chosen"] if "fx-" not in x], shapes)
+    check("…the offer waits behind a still veil, and says nothing about it until tapped", ph.locator(".veil.still").count() == 1 and ph.evaluate("() => document.querySelector('.veil.still').getAnimations({ subtree: true }).length") == 0 and "Forsworn want" not in ph.inner_text("#app"))
+    ph.click(".veil.still"); ph.wait_for_timeout(100)
+    check("…and once tapped, it asks: Accept or Refuse", "The Forsworn want you on their side" in ph.inner_text("#app") and ph.locator("[data-a=offer][data-v=accept]").count() == 1 and ph.locator("[data-a=offer][data-v=refuse]").count() == 1 and not ph.evaluate(OTHER))
     show(ph, "dawn-victim"); ph.wait_for_timeout(100)
     check("the poisoned learn first, and their phone shows no Ghost's chill before the table is told", "You were poisoned" in ph.inner_text("#app") and not ph.evaluate("document.body.classList.contains('ghostly')"))
     show(ph, "dawn"); ph.wait_for_timeout(100)
@@ -84,7 +93,7 @@ with sync_playwright() as p:
 
     # ---- 320 wide: nothing scrolls sideways while things move
     sm = page("host", 320, 640); wide = []
-    for k, tap in (("role-f", True), ("reveal-role", False), ("end", False)):
+    for k, tap in (("role-f", True), ("reveal-role", False), ("end", False), ("offer-chosen", True)):
         sm.reload(); sm.wait_for_timeout(300); show(sm, k)
         if tap: sm.click(".veil")
         for _ in range(12):

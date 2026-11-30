@@ -1,6 +1,6 @@
 // Modern's rules engine on its own (no server, no browser): whole games played by simulated phones, every Trial,
 // the Oath, ties, nights, Sanctuary, the final, Honour or Betray, and what each phone may see. node qa/modern-engine.mjs
-import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor } from "../worker/src/modern.js";
+import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, RECRUIT } from "../worker/src/modern.js";
 import { QUIZ_E, QUIZ_M, QUIZ_H, LIKELY, ESTIMATE, CHARADES, XMAS_E, XMAS_M, XMAS_H, XMAS_LIKELY } from "../worker/src/content.gen.js";
 let fails = 0; const check = (name, cond, extra) => { console.log((cond ? "PASS " : "FAIL ") + name + (!cond && extra !== undefined ? " — " + JSON.stringify(extra).slice(0, 300) : "")); if (!cond) fails++; };
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -801,6 +801,190 @@ for (const key of ["rps", "oneleg"]) {
   const all = [...XMAS_E, ...XMAS_M, ...XMAS_H];
   check(`…every Christmas answer is marked right as written (${all.length} questions, no repeats)`, all.every(([, a]) => marks(a, a)) && xq.size === all.length && new Set(XMAS_LIKELY).size === XMAS_LIKELY.length && XMAS_LIKELY.every((q) => /^Most likely to /.test(q)));
   check("…and as people would type them", marks("kermit", "Kermit the Frog") && marks("dickens", "Charles Dickens") && marks("10", "Ten") && marks("nakatomi", "Nakatomi Plaza") && marks("george v", "George V") && marks("pear tree", "A pear tree"));
+}
+
+// Recruiting (a twist): the Whisper and the Last Offer. Each trigger, the answers, Sanctuary, the dawn, and what each
+// phone and the TV may see.
+{
+  // the triggers are tested at the owner's first numbers (max 2, ratio 3, loneLoyal 4); the shipped ones, tuned with
+  // qa/modern-sim.mjs, are tested at the end
+  const SHIP = { ...RECRUIT }; Object.assign(RECRUIT, { max: 2, early: 0.5, ratio: 3, loneLoyal: 4, loneRounds: 2 });
+  const F = (s) => alive(s).filter((p) => p.role === "f"), L = (s) => alive(s).filter((p) => p.role !== "f");
+  // the table votes someone out at the Reckoning, the role is shown, and the host moves on (to the night)
+  const exile = (g, who) => {
+    const s = g.s; s.phase = "day"; s.steps = [{ k: "reckon" }]; s.stepAt = 0; A(g, g.dir, { a: "next" }); A(g, g.dir, { a: "tool", v: "voteNow" });
+    for (const p of alive(s)) A(g, p.id, { a: "ballot", v: p.id === who ? alive(s).find((q) => q.id !== who).id : who });
+    run(g, 7000); A(g, g.dir, { a: "cont" });
+  };
+  // the Forsworn all choose `target`; everyone else taps a name (the chosen player too, unless `noTap`)
+  const choose = (g, target, noTap) => { const s = g.s; for (const p of F(s)) A(g, p.id, { a: "pick", v: target }); for (const p of L(s)) if (!(noTap && p.id === target)) A(g, p.id, { a: "sleep" }); run(g, 1000); };
+  const dawnOn = (g) => { A(g, g.dir, { a: "cont" }); run(g, 500); }; // reveal the night
+  const morning = (g) => { run(g, 60000); A(g, g.dir, { a: "cont" }); }; // on to the next round
+  const fresh = (n, opts) => { const g = begin(n, opts); return g; };
+  const shapeOf = (v) => JSON.stringify(v, (k, x) => (["now", "ver", "end", "tag"].includes(k) ? undefined : x));
+  const SECRET = /convert|bargain|"offer"|"recruit"|Whisper|Last Offer/;
+  // the nights from here on, to the final, are all ordinary poisonings
+  const recruitNone = (g) => { const s = g.s; let ok = true; for (let i = 0; i < 8 && !s.final && s.phase !== "end"; i++) { dawnOn(g); morning(g); if (s.final) break; exile(g, (F(s).length > 1 ? F(s) : L(s))[0].id); if (s.phase !== "night") break; ok = ok && !s.night.mode; choose(g, L(s)[0].id); run(g, 1000); } return ok; };
+
+  // early: dealt 3 at 12, one exiled in round 1 → 2 left with 9 Loyal: a Whisper tonight
+  {
+    const g = fresh(12), s = g.s;
+    check("recruiting: twelve are dealt three Forsworn, and the game remembers it", s.recruit && s.recruit.dealt === 3 && F(s).length === 3);
+    const quiet = viewFor(s, L(s)[0].id, g.now);
+    exile(g, F(s)[0].id);
+    check("early: three Forsworn fall to two in round one, with nine Loyal: tonight is a Whisper", s.phase === "night" && s.night.mode === "convert" && s.recruit.early === 1, { phase: s.phase, night: s.night, rc: s.recruit });
+    // what everyone else sees: nothing different
+    const tvN = viewFor(s, null, g.now), loy = L(s), [t, other] = [loy[0], loy[1]];
+    check("…the TV's night says nothing about it", !SECRET.test(JSON.stringify(tvN)) && tvN.night.kills === s.night.kills && !tvN.night.mode);
+    check("…the Forsworn are told it's a Whisper, and choose one name", viewFor(s, F(s)[0].id, g.now).me.recruit.mode === "convert" && viewFor(s, F(s)[0].id, g.now).night.kills === 1);
+    choose(g, t.id, true);
+    check("…once the Forsworn agree, the offer goes to the chosen player's phone, with time to answer", s.night.target === t.id && s.night.end - g.now >= RECRUIT.answer - 1000);
+    const vt = viewFor(s, t.id, g.now), vo = viewFor(s, other.id, g.now), vo2 = viewFor(s, loy[2].id, g.now);
+    check("…only their phone carries it", vt.me.offer && vt.me.offer.mode === "convert" && !vt.me.offer.answer && !vo.me.offer && !SECRET.test(JSON.stringify(vo)) && !SECRET.test(JSON.stringify(tvN)));
+    check("…two other Loyal phones look exactly alike", shapeOf({ ...vo, me: { ...vo.me, id: 0, name: 0 } }) === shapeOf({ ...vo2, me: { ...vo2.me, id: 0, name: 0 } }));
+    check("…the chosen player's night isn't done until they answer", vt.night.done === false && !s.dawn);
+    check("…the Forsworn can't change their choice once it has gone", !!A(g, F(s)[0].id, { a: "pick", v: other.id }).error && s.night.target === t.id);
+    check("…nobody else can answer it", !!A(g, other.id, { a: "offer", v: "accept" }).error);
+    check("…they accept", A(g, t.id, { a: "offer", v: "accept" }) === null && !!A(g, t.id, { a: "offer", v: "refuse" }).error);
+    check("…the Forsworn are told at once", viewFor(s, F(s)[0].id, g.now).me.recruit.answer === "accept" && viewFor(s, F(s)[0].id, g.now).me.recruit.target === t.name);
+    check("…but they stay Loyal until the night ends, so their screen stays ordinary", t.role === "l" && viewFor(s, t.id, g.now).me.role === "l");
+    run(g, 1000);
+    check("…the night ends once everyone is done; nobody is poisoned", s.phase === "dawn" && !s.dawn.victims.length && s.players.every((p) => !p.dying));
+    dawnOn(g);
+    const d = viewFor(s, other.id, g.now).dawn, tvd = viewFor(s, null, g.now).dawn;
+    check("…the dawn says only that nobody was poisoned (as a night Sanctuary held would)", d.victims.length === 0 && d.unsure === true && d.saved === 0 && tvd.unsure === true && !SECRET.test(JSON.stringify(viewFor(s, null, g.now))));
+    check("…they're Forsworn now: three alive again", t.role === "f" && t.turned === 1 && F(s).length === 3 && s.recruit.n === 1);
+    const vr = viewFor(s, t.id, g.now);
+    check("…their phone shows the others, the night they joined and the Forsworn's chat", vr.me.role === "f" && vr.me.allies.length === 3 && vr.me.joined === 1 && Array.isArray(vr.me.chat));
+    check("…and the others see them", viewFor(s, F(s).find((p) => p.id !== t.id).id, g.now).me.allies.some((a) => a.name === t.name && a.joined === 1));
+    check("…the recruit can talk to the Forsworn", A(g, t.id, { a: "chat", v: "hello team" }) === null && viewFor(s, F(s).find((p) => p.id !== t.id).id, g.now).me.chat.some((x) => x[1] === "hello team"));
+    check("…the log (the admin's only) has it", s.log.some((x) => /accepted the Whisper/.test(x.m)) && s.log.some((x) => /joined the Forsworn/.test(x.m)));
+    morning(g); exile(g, other.id);
+    check("…and the next night is an ordinary poisoning", s.phase === "night" && !s.night.mode);
+    // the end: Forsworn everywhere it matters, and the Turncoat
+    A(g, g.dir, { a: "tool", v: "end" });
+    const end = viewFor(s, null, g.now);
+    check("…at the end, the who-was-who marks the recruit, and they're a winner if the Forsworn win", end.players.find((p) => p.id === t.id).joined === 1 && end.players.find((p) => p.id === t.id).role === "f" && s.result.winner === "forsworn" && s.result.to.includes(t.id));
+    check("…The Turncoat goes to them", s.result.awards.some((a) => a.title === "The Turncoat" && a.id === t.id && /night 1/.test(a.why)) && s.result.awards.length <= 6, s.result.awards);
+    check("…the views never showed the recruit's joining before the end", quiet.players.every((p) => p.joined === undefined));
+  }
+  // a refusal, then the Last Offer
+  {
+    const g = fresh(12), s = g.s; exile(g, F(s)[0].id);
+    const t = L(s)[2]; choose(g, t.id);
+    check("refusal: they refuse the Whisper", A(g, t.id, { a: "offer", v: "refuse" }) === null);
+    check("…the Forsworn are told they refused", viewFor(s, F(s)[0].id, g.now).me.recruit.answer === "refuse");
+    run(g, 1000);
+    check("…they stay Loyal, nobody dies, and a Last Offer is due", s.phase === "dawn" && t.role === "l" && !s.dawn.victims.length && s.recruit.next === "bargain" && (t.refused || []).length === 1);
+    dawnOn(g); morning(g); exile(g, L(s)[0].id);
+    check("…the next night is the Last Offer", s.phase === "night" && s.night.mode === "bargain" && viewFor(s, F(s)[0].id, g.now).me.recruit.mode === "bargain");
+    check("…and its TV and Loyal phones still look like any night", !SECRET.test(JSON.stringify(viewFor(s, null, g.now))) && !SECRET.test(JSON.stringify(viewFor(s, L(s)[0].id, g.now))));
+    const u = L(s)[1]; choose(g, u.id);
+    check("…the Last Offer reaches its player", viewFor(s, u.id, g.now).me.offer.mode === "bargain");
+    A(g, u.id, { a: "offer", v: "refuse" }); run(g, 1000);
+    check("…refused: poisoned at dawn as one of the Loyal", s.phase === "dawn" && s.dawn.victims[0] === u.id && u.role === "l");
+    dawnOn(g);
+    check("…the dawn names them like any victim", viewFor(s, null, g.now).dawn.victims[0] === u.name && !viewFor(s, null, g.now).dawn.unsure);
+    morning(g); exile(g, L(s)[0].id);
+    check("…then back to poisonings", s.phase === "night" && !s.night.mode && s.recruit.next === null);
+    A(g, g.dir, { a: "tool", v: "end" });
+    check("…Couldn’t Be Bought goes to a refuser", s.result.awards.some((a) => a.title === "Couldn’t Be Bought" && [t.id, u.id].includes(a.id)), s.result.awards);
+  }
+  // no answer counts as no; a Last Offer accepted; Sanctuary saves a refuser of the Last Offer
+  {
+    const g = fresh(12), s = g.s; exile(g, F(s)[0].id);
+    const t = L(s)[0]; choose(g, t.id, true); run(g, s.night.end - g.now + 1000);
+    check("no answer: the clock runs out, and it counts as refused", s.phase === "dawn" && t.role === "l" && s.recruit.next === "bargain" && s.recruit.offers[0].answer === null);
+    dawnOn(g); morning(g); exile(g, L(s).find((p) => p.id !== t.id).id);
+    const u = L(s)[3]; choose(g, u.id); A(g, u.id, { a: "offer", v: "accept" }); run(g, 1000);
+    check("Last Offer accepted: they join, and nobody dies", s.phase === "dawn" && u.role === "f" && !s.dawn.victims.length && s.recruit.n === 1);
+    const h = fresh(12), hs = h.s; exile(h, F(hs)[0].id);
+    const a = L(hs)[0]; choose(h, a.id); A(h, a.id, { a: "offer", v: "refuse" }); run(h, 1000); dawnOn(h); morning(h);
+    exile(h, L(hs).find((p) => p.id !== a.id).id);
+    const b = L(hs)[1]; b.shield = { round: hs.round, secret: true };
+    check("Sanctuary: the Forsworn may still choose its holder for the Last Offer", A(h, F(hs)[0].id, { a: "pick", v: b.id }) === null);
+    choose(h, b.id);
+    check("…whose phone tells them Sanctuary protects them if they refuse", viewFor(hs, b.id, h.now).me.offer.sanct === true);
+    A(h, b.id, { a: "offer", v: "refuse" }); run(h, 1000);
+    check("…refused with Sanctuary: nobody dies (Classic's rule)", hs.phase === "dawn" && !hs.dawn.victims.length && hs.dawn.saved === 1 && b.alive && b.role === "l");
+    dawnOn(h);
+    check("…and the dawn doesn't say whether Sanctuary held", viewFor(hs, null, h.now).dawn.saved === 0 && viewFor(hs, null, h.now).dawn.unsure === true);
+  }
+  // late: 3 → 2 in the second half gives no offer, and that trigger is spent
+  {
+    const g = fresh(12), s = g.s; s.round = Math.ceil(s.total / 2) + 1; exile(g, F(s)[0].id);
+    check(`late: three fall to two in round ${s.round} of ${s.total}: no Whisper`, s.phase === "night" && !s.night.mode && s.recruit.early === s.round);
+  }
+  // too few Loyal for the early trigger (fewer than three for each Forsworn)
+  {
+    const g = fresh(12), s = g.s; for (const p of L(s).slice(0, 4)) p.alive = false; exile(g, F(s)[0].id);
+    check(`early, but only ${L(s).length} Loyal for ${F(s).length} Forsworn: no Whisper`, s.phase === "night" && !s.night.mode);
+  }
+  // down to one: dealt 2 at 10, one exiled → one left, eight Loyal, rounds to go
+  {
+    const g = fresh(10), s = g.s; exile(g, F(s)[0].id);
+    check("down to one: a lone Forsworn with eight Loyal and rounds to go: a Whisper", s.phase === "night" && s.night.mode === "convert" && s.recruit.lone === 1, s.recruit);
+    choose(g, L(s)[0].id); A(g, L(s)[0].id, { a: "offer", v: "accept" }); run(g, 1000);
+    check("…accepted: two Forsworn alive, and their chat opens", F(s).length === 2 && viewFor(s, F(s)[0].id, g.now).me.chat !== undefined);
+  }
+  // near the end: one Forsworn, but too few rounds before the final
+  {
+    const g = fresh(10), s = g.s; for (const p of L(s).slice(0, 3)) p.alive = false; exile(g, F(s)[0].id);
+    check(`near the end: one Forsworn, ${L(s).length} Loyal, ${alive(s).length} alive: no Whisper`, s.phase === "night" && !s.night.mode && s.recruit.lone != null);
+  }
+  // twists off: never
+  {
+    const g = fresh(12, { twists: false }), s = g.s; exile(g, F(s)[0].id);
+    check("twists off: no Whisper", s.phase === "night" && !s.night.mode);
+    const h = fresh(10, { twists: false }); exile(h, F(h.s)[0].id);
+    check("…nor for a lone Forsworn", h.s.phase === "night" && !h.s.night.mode);
+  }
+  // the cap: two recruits a game at most
+  {
+    const g = fresh(10), s = g.s; s.recruit.n = RECRUIT.max; exile(g, F(s)[0].id);
+    check(`the cap: after ${RECRUIT.max} recruits, no more offers`, s.phase === "night" && !s.night.mode);
+    const h = fresh(16), hs = h.s; exile(h, F(hs)[0].id); // 3 → 2 at 16
+    for (let k = 0; k < 2 && hs.night && hs.night.mode; k++) {
+      const t = L(hs)[0]; choose(h, t.id); A(h, t.id, { a: "offer", v: "accept" }); run(h, 1000); dawnOn(h); morning(h);
+      while (F(hs).length > 1) { exile(h, F(hs)[0].id); if (hs.phase === "night" && hs.night.mode) break; if (hs.phase === "night") { choose(h, L(hs)[0].id); run(h, 1000); dawnOn(h); morning(h); } }
+    }
+    check("…a game can have two (one for each trigger)", hs.recruit.n === 2 && hs.players.filter((p) => p.turned).length === 2, hs.recruit);
+  }
+  // the Forsworn don't agree in time: a Whisper reaches nobody
+  {
+    const g = fresh(12), s = g.s; exile(g, F(s)[0].id);
+    const [a, b] = F(s); A(g, a.id, { a: "pick", v: L(s)[0].id }); A(g, b.id, { a: "pick", v: L(s)[1].id }); run(g, 125000);
+    check("split Forsworn: the Whisper reaches nobody, and no Last Offer follows", s.phase === "dawn" && !s.dawn.victims.length && s.recruit.next === null && !s.recruit.offers.length);
+  }
+  // bots: the chosen bot answers by itself
+  {
+    const g = fresh(12), s = g.s; s.test = true; for (const p of s.players) p.bot = true; // (a test game's bots, the host's seat too)
+    exile(g, F(s)[0].id);
+    const was = s.phase === "night" && s.night.mode;
+    run(g, 20000);
+    check("bots: they choose a target and the chosen bot answers", was === "convert" && s.recruit.offers.length === 1 && ["accept", "refuse"].includes(s.recruit.offers[0].answer), s.recruit);
+  }
+  // play again: nobody stays recruited
+  {
+    const g = fresh(10), s = g.s; exile(g, F(s)[0].id); const t = L(s)[0]; choose(g, t.id); A(g, t.id, { a: "offer", v: "accept" }); run(g, 1000);
+    A(g, g.dir, { a: "tool", v: "end" }); A(g, g.dir, { a: "again" });
+    check("play again: the recruit's mark is cleared", s.players.every((p) => !p.turned && !p.refused) && !s.recruit);
+  }
+  // the shipped constants
+  Object.assign(RECRUIT, SHIP);
+  {
+    const g = fresh(12); exile(g, F(g.s)[0].id);
+    check(`shipped (${JSON.stringify(RECRUIT)}): at 12, three falling to two leaves too few Loyal (9 for 2): no Whisper`, g.s.phase === "night" && !g.s.night.mode);
+    const h = fresh(16); exile(h, F(h.s)[0].id);
+    check("…at 16, three falling to two in round one (13 Loyal): a Whisper", h.s.phase === "night" && h.s.night.mode === "convert");
+    const k = fresh(10); exile(k, F(k.s)[0].id);
+    check("…at 10, a lone Forsworn with eight Loyal: a Whisper", k.s.phase === "night" && k.s.night.mode === "convert");
+    const m = fresh(8); exile(m, F(m.s)[0].id);
+    check("…at 8, a lone Forsworn with six Loyal: none", m.s.phase === "night" && !m.s.night.mode);
+    // one recruit a game: the second trigger brings nothing once someone has joined
+    const t = L(k.s)[0]; choose(k, t.id); A(k, t.id, { a: "offer", v: "accept" }); run(k, 1000);
+    check(`…and after ${RECRUIT.max} recruit${RECRUIT.max > 1 ? "s" : ""}, no more offers`, k.s.recruit.n === RECRUIT.max && recruitNone(k));
+  }
 }
 check("quiz marking: 'six' = 6, a small slip, a surname", marks("six", "6") && marks("canbera", "Canberra") && marks("da vinci", "Leonardo da Vinci") && !marks("paris", "Rome") && !marks("", "x"));
 console.log("RESULT: " + (fails ? "FAILED " + fails : "CLEAN")); process.exit(fails ? 1 : 0);

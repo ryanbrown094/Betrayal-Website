@@ -17,9 +17,13 @@
 // player votes for whoever looks worst to them (the table's view plus their own, sd 0.8); the Forsworn vote with the
 // table's favourite unless it's one of their own (then for the Loyal player the table likes least, bussing an ally
 // three times in ten); an exiled Forsworn's reveal shows up who voted elsewhere; the Forsworn poison the Loyal the
-// table trusts most; a Loyal survivor trusts in the final only when nobody looks shifty enough.
+// table trusts most; a Loyal survivor trusts in the final only when nobody looks shifty enough. A recruit (the Whisper,
+// the Last Offer) looks as shifty as any Forsworn from the night they join (TELL=dealt keeps their Loyal look instead,
+// the worst case for the Loyal: it about doubles what recruiting gives the Forsworn).
 // ENGINE=path runs a copy of the engine instead (to try a change before making it)
-const { newGame, join, act, tick, roundsFor, forswornFor } = await import(process.env.ENGINE || "../worker/src/modern.js");
+// RECRUIT='{"ratio":4}' tries other recruiting constants (modern.js RECRUIT); TELL=dealt: see the table's judgement above
+const { newGame, join, act, tick, roundsFor, forswornFor, RECRUIT } = await import(process.env.ENGINE || "../worker/src/modern.js");
+if (process.env.RECRUIT && RECRUIT) Object.assign(RECRUIT, JSON.parse(process.env.RECRUIT));
 
 const GAMES = +(process.argv[2] || 400), SIZES = (process.argv[3] || "8,10,12,16,20,24").split(",").map(Number);
 const SKILL = { low: 0.5, mid: 0.9, high: 1.3 }[process.argv[4] || "mid"] ?? +process.argv[4];
@@ -32,6 +36,9 @@ const P = {
   actor: { charades: 25, hum: 15, draw: 30 }, unguessed: 0.15, oneleg: 45, statue: 40, tell: 45,
   fNight: 30, fNightEach: 10, repSd: 0.6, privSd: 0.8, roundSd: 0.4, tellF: SKILL, bus: 0.3, trustThr: 1.4,
   tSelfL: 0.15, tSelfF: 0.5, honour: 0.6,
+  // recruiting: how often the chosen player accepts the Whisper, and the Last Offer (join, or be poisoned); the time
+  // they take to answer once it reaches their phone
+  whisperYes: 0.5, offerYes: 0.8, offer: 15,
 };
 function rng(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 let R = Math.random;
@@ -50,10 +57,10 @@ export function play(n, seed, opts) {
   const go = (pid, a) => act(s, pid, a, now, ctx);
   const agenda = []; const at = (dt, fn) => agenda.push({ t: now + Math.max(200, dt * 1000), fn });
   const host = (dt, fn) => at(dt * PACE, fn); // the host's pauses, which a chattier table stretches
-  const seen = new Set();
+  const seen = new Set(), dealtF = new Set(), asked = new WeakSet();
   // the table's impressions
   const rep = {}, ev = {}; let roundNoise = {}, noiseRound = -1;
-  const pub = (id) => { if (noiseRound !== s.round) { noiseRound = s.round; roundNoise = {}; for (const p of s.players) roundNoise[p.id] = gauss() * P.roundSd; } return rep[id] + (ev[id] || 0) + roundNoise[id] + (me(id).role === "f" ? P.tellF : 0) + (s.confess && s.confess.of === id && me(s.confess.id).role === "l" ? 0.6 : 0); };
+  const pub = (id) => { if (noiseRound !== s.round) { noiseRound = s.round; roundNoise = {}; for (const p of s.players) roundNoise[p.id] = gauss() * P.roundSd; } return rep[id] + (ev[id] || 0) + roundNoise[id] + ((process.env.TELL === "dealt" ? dealtF.has(id) : me(id).role === "f") ? P.tellF : 0) + (s.confess && s.confess.of === id && me(s.confess.id).role === "l" ? 0.6 : 0); };
   const sees = (i, j) => pub(j) + gauss() * P.privSd + (s.confess && s.confess.id === i && s.confess.of === j ? 5 : 0);
   const voteFor = (voter, cands) => {
     cands = cands.filter((c) => c !== voter); if (!cands.length) return null;
@@ -66,7 +73,7 @@ export function play(n, seed, opts) {
   };
   // what we measure
   const m = { n, ghostMs: 0, playerMs: 0, firstOutAt: null, waitOne: 0, waitHost: 0, phase: {}, ties: 0, lots: 0, noVotes: 0, castUsed: 0, secondTieGhost: 0, secondTieGhostEven: 0,
-    saves: 0, trials: 0, lotsFinal: 0, lotF: 0, waitBy: {}, statueMs: 0, keys: [], tempt: null, allFGoneAt: null, fParityAt: null, finalReck: 0, trustRounds: 0, trustEnd: false, sanctF: 0, exiledF: 0, exiledL: 0 };
+    saves: 0, trials: 0, whispers: 0, lastOffers: 0, recruits: 0, offerPoisoned: 0, lotsFinal: 0, lotF: 0, waitBy: {}, statueMs: 0, keys: [], tempt: null, allFGoneAt: null, fParityAt: null, finalReck: 0, trustRounds: 0, trustEnd: false, sanctF: 0, exiledF: 0, exiledL: 0 };
   act(s, dir, { a: "start" }, now, ctx);
   for (const p of s.players) rep[p.id] = gauss() * P.repSd;
   let epoch = 0, lastPhase = null, guard = 0;
@@ -74,6 +81,7 @@ export function play(n, seed, opts) {
     if (s.phase !== lastPhase) { epoch++; lastPhase = s.phase; }
     const t = s.trial, it = t && t.item, v = s.vote;
     const key = [epoch, s.phase, t ? t.stage : "", t ? t.i : "", it ? it.stage : "", v ? (v.revote ? "r" : "") + (v.stage || "") : "", s.dawn ? s.dawn.revealed : "", s.trust ? !!s.trust.result : "", s.reveal ? !!s.reveal.shown : ""].join(":");
+    if (!dealtF.size && s.players.some((p) => p.role)) for (const p of s.players) if (p.role === "f") dealtF.add(p.id); // (the dealt Forsworn)
     if (!seen.has(key)) {
       seen.add(key);
       const live = A().map((p) => p.id);
@@ -116,6 +124,7 @@ export function play(n, seed, opts) {
       }
       else if (s.phase === "night") {
         const n = s.night, Fs = F(), L = A().filter((p) => p.role === "l").map((p) => p.id);
+        if (n.mode) m[n.mode === "convert" ? "whispers" : "lastOffers"]++;
         const want = L.map((id) => [id, -pub(id) + gauss()]).sort((a, b) => b[1] - a[1]).slice(0, n.kills).map((x) => x[0]);
         const agree = logn(P.fNight + P.fNightEach * Math.max(0, Fs.length - 1), 0.4);
         for (const f of Fs) if (R() > P.miss) { const id = f.id; at(agree * (0.8 + R() * 0.2), () => { if (s.phase !== "night") return; for (const tg of want) if (![].concat(s.night.picks[id] || []).includes(tg)) go(id, { a: "pick", v: tg }); }); }
@@ -126,6 +135,11 @@ export function play(n, seed, opts) {
       else if (s.phase === "trust" && !s.trust.result) { m.trustRounds++; for (const id of live) if (R() > P.miss) { const f = me(id).role === "f"; const worst = Math.max(...live.filter((x) => x !== id).map((x) => sees(id, x))); const vv = f || worst < P.trustThr ? "trust" : "doubt"; at(logn(P.med.trust), () => s.phase === "trust" && go(id, { a: "trust", v: vv })); } }
       else if (s.phase === "trust" && s.trust.result) { if (s.trust.result === "trust") m.trustEnd = true; host(logn(P.trustCont, 0.4), () => s.phase === "trust" && go(dir, { a: "cont" })); }
       else if (s.phase === "honour") for (const f of F()) { const id = f.id, c = R() < P.honour ? "honour" : "betray"; at(logn(P.med.honour), () => s.phase === "honour" && go(id, { a: "honour", v: c })); }
+    }
+    // the chosen player answers the offer once it reaches their phone
+    if (s.phase === "night" && s.night.mode && s.night.target && !s.night.answer && !asked.has(s.night)) {
+      const n = s.night, id = n.target, yes = R() < (n.mode === "convert" ? P.whisperYes : P.offerYes); asked.add(n);
+      if (R() > P.miss) at(logn(P.offer), () => { if (s.phase === "night" && s.night === n) { go(id, { a: "offer", v: yes ? "accept" : "refuse" }); } });
     }
     // the one-person waits, and the host's
     const w = waitingOn();
@@ -149,6 +163,7 @@ export function play(n, seed, opts) {
   m.ghostMinEach = m.ghostMs / 60000 / n; m.firstOutMin = m.firstOutAt ? (end - m.firstOutAt) / 60000 : 0;
   m.decidedEarlyMin = m.allFGoneAt && !m.allFGoneAt.final ? (end - m.allFGoneAt.at) / 60000 : 0; m.decidedEarly = !!(m.allFGoneAt && !m.allFGoneAt.final);
   m.parity = m.fParityAt !== null; m.finalAlive = null; m.total = s.total;
+  m.recruits = s.players.filter((p) => p.turned).length; m.offerPoisoned = (s.recruit ? s.recruit.offers : []).filter((x) => x.mode === "bargain" && x.answer !== "accept").length;
   return m;
 
   function answers(it, live) {
@@ -215,6 +230,7 @@ export function summary(n, G) {
     potMed: q(G.map((g) => g.pot), 0.5), potP10: q(G.map((g) => g.pot), 0.1), potP90: q(G.map((g) => g.pot), 0.9),
     tempt: ["one", "none", "many"].map((k) => k + " " + pct(G, (g) => g.tempt === k)).join(" / "),
     betray: pct(G.filter((g) => g.how), (g) => g.how === "betrayed" || g.how === "nobody") + "% of " + G.filter((g) => g.how).length,
+    recruitGames: pct(G, (g) => g.whispers > 0), whispers: +mean(G.map((g) => g.whispers)).toFixed(2), lastOffers: +mean(G.map((g) => g.lastOffers)).toFixed(2), recruits: +mean(G.map((g) => g.recruits)).toFixed(2), offerRefusedOrDead: +mean(G.map((g) => g.offerPoisoned)).toFixed(2),
   };
 }
 
