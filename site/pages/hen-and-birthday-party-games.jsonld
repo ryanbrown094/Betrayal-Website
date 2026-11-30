@@ -1,0 +1,38 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a good game for a hen party?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "One that mixes friends who don’t know each other and that everyone plays at once. A Mr and Mrs quiz is a classic. For 8 to 24 people, The Betrayal is a secret-role game on everyone’s phone that ends with a reveal and awards."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "What games can adults play at a birthday party?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "For a houseful of friends, choose a game everyone plays at the same time, such as a quiz, charades or a hidden-role game. The Betrayal takes 8 to 24 players, about 45 minutes for 10, on their own phones."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Can the bride or birthday guest play?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. Make them the host. The host gets a secret role like everyone else and never sees anyone else’s role."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How much does it cost?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "£10 for one Table, which is one game for 8 to 24 players. Nobody needs to download anything or make an account."
+   }
+  }
+ ]
+}

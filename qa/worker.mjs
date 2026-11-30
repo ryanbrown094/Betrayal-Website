@@ -383,4 +383,22 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   const full = await (await req(DO, "GET", "/api/state", { "X-Pin": PIN, "X-Have": r1.tag })).json();
   check("…and once another phone has saved, that tag brings the newer game", full.state && full.state.vid === "b" && full.auth === true, full);
 }
+// every page in site/pages is served at /NAME (the page regex in index.js, since html_handling is "none"), and each
+// indexable one's /NAME.html redirects there; an unknown name isn't served as a page
+{
+  const { readdirSync } = await import("node:fs");
+  const names = readdirSync(new URL("../site/pages/", import.meta.url)).filter((f) => f.endsWith(".html") && f !== "404.html").map((f) => f.slice(0, -5));
+  const served = []; const ASSETS = { fetch: async (r) => { served.push(new URL(r.url).pathname); return new Response("x", { headers: { "Cache-Control": "no-cache, must-revalidate" } }); } };
+  const go = (path) => worker.fetch(new Request("https://thebetrayal.co.uk" + path), { SITE_HOST: "thebetrayal.co.uk", ASSETS });
+  const missed = [], noRedirect = [];
+  for (const n of names) {
+    served.length = 0; const r = await go("/" + n);
+    if (r.status !== 200 || served[0] !== "/" + n + ".html") missed.push(n);
+    if (!["admin", "seal", "survey", "extend"].includes(n)) { const d = await go("/" + n + ".html"); if (d.status !== 301 || !d.headers.get("Location").endsWith("/" + n)) noRedirect.push(n); }
+  }
+  check("pages: every page in site/pages is served at its own address (" + names.length + ")", !missed.length, missed);
+  check("…and every indexable one's .html address redirects there", !noRedirect.length, noRedirect);
+  served.length = 0; await go("/no-such-guide");
+  check("…and a name that isn't a page isn't served as one", !served.includes("/no-such-guide.html"), served);
+}
 console.log("RESULT:", ok ? "CLEAN" : "PROBLEMS"); process.exit(ok ? 0 : 1);

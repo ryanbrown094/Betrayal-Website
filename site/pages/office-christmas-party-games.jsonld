@@ -1,0 +1,46 @@
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "What is a good office Christmas party game?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "One the whole team plays at once, with no forfeits or drinking. A team quiz works for any size. For teams of 8 to 24, The Betrayal is a hidden-role game played on everyone’s phone, so nobody has to run it and the organiser plays too."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Is The Betrayal suitable for work?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. There are no forfeits, no drinking and nothing to perform alone unless you want to. The poisoning is part of the story, and there’s nothing gory on screen."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How many people can play?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "8 to 24 at one Table. For a bigger team, run two Tables side by side, each with its own booking."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Does anyone need to install anything?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "No. Everyone plays in their phone’s web browser, with no app to install and no account to make."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How much does it cost?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "£10 a Table, which covers one game for 8 to 24 players. A Table stays open for 48 hours from when the game starts, and you can book it weeks ahead."
+   }
+  }
+ ]
+}
