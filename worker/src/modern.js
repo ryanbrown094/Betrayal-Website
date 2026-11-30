@@ -72,6 +72,24 @@ const alive = (s) => s.players.filter((p) => p.alive && !p.left);
 const ghosts = (s) => s.players.filter((p) => !p.alive && !p.left);
 const P = (s, id) => s.players.find((p) => p.id === id);
 const forsworn = (s) => alive(s).filter((p) => p.role === "f");
+// Recruiting (a twist): on some nights there's no poison. The Forsworn choose one of the Loyal, whose phone privately
+// asks them to join. The Whisper (night.mode "convert") may be refused; after a refusal comes one Last Offer
+// ("bargain"): join, or be poisoned at dawn. When it happens (recruitMode), each trigger at most once a game:
+//   early: the Forsworn alive first drop to one below the number dealt (2 → 1 from `earlyFrom` 2; 3 → 2, 4 → 3, 5 → 4) early in the game (round ≤
+//     `early` of s.total, rounded up: the first half), with at least `ratio` Loyal alive for every Forsworn;
+//   lone: one Forsworn is left, with at least `loneLoyal` Loyal, and at least `loneRounds` rounds still to come before
+//     the final.
+// The recruiting night is the next night. A refused Whisper brings one Last Offer on the next night that can have one.
+// At most `max` recruits a game. answer: the least time the chosen player gets to answer once the Forsworn agree.
+// botYes: how often a bot accepts.
+// The owner's design (max 2, ratio 3, loneLoyal 4, loneRounds 2), with the early trigger from two Forsworn dealt, not
+// three (earlyFrom: at 8 to 10, losing one of two counts too, so a lone Forsworn there may get two Whispers). In
+// qa/modern-sim.mjs (December 2026) the Forsworn then win 25% to 45% at every size from 8 to 24, the owner's target,
+// where they won 8% to 20% without recruiting; from three dealt, 10 players won only 14%.
+export const RECRUIT = { max: 2, earlyFrom: 2, early: 0.5, ratio: 3, loneLoyal: 4, loneRounds: 2, answer: 30000, botYes: 0.5 };
+const OFFERS = { convert: "the Whisper", bargain: "the Last Offer" };
+// how many names the Forsworn choose tonight: one for an offer, otherwise the night's victims
+const picksOf = (n) => (n.mode ? 1 : n.kills);
 // a test game (a master-code room, with bots): every countdown is at most ten seconds
 // a test game's clocks are ten seconds at most; a practice game's (one person and the bots) thirty
 const T = (s, ms) => (s.test ? Math.min(ms, 10000) : s.practice ? Math.min(ms, 30000) : ms);
@@ -147,10 +165,11 @@ function botsMove(s, now, rnd) {
     for (const p of A.filter(mine)) {
       if (p.role === "f") {
         const has = (f) => [].concat(n.picks[f.id] || []).length > 0, F = forsworn(s), lead = F.find((f) => !f.bot && has(f)) || F.find((f) => f.bot && has(f));
-        const want = lead ? [].concat(n.picks[lead.id]) : shuffle(A.filter((q) => q.role !== "f"), rnd).slice(0, n.kills).map((q) => q.id);
-        if (want.length && [].concat(n.picks[p.id] || []).join() !== want.join()) { n.picks[p.id] = want.slice(); ch = true; }
+        const want = lead ? [].concat(n.picks[lead.id]) : shuffle(A.filter((q) => q.role !== "f"), rnd).slice(0, picksOf(n)).map((q) => q.id);
+        if (!n.target && want.length && [].concat(n.picks[p.id] || []).join() !== want.join()) { n.picks[p.id] = want.slice(); ch = true; }
       }
       if (p.role !== "f" && !n.slept[p.id]) { n.slept[p.id] = true; ch = true; }
+      if (n.mode && n.target === p.id && !n.answer) { offerAnswer(s, p, rnd() < RECRUIT.botYes ? "accept" : "refuse", now); ch = true; } // the chosen bot answers at random
     }
   }
   if (s.phase === "trust" && !s.trust.result) for (const p of A.filter(mine)) if (!s.trust.votes[p.id]) { s.trust.votes[p.id] = rnd() < 0.75 ? "trust" : "doubt"; ch = true; }
@@ -496,13 +515,69 @@ function afterReveal(s, now) {
 }
 function goFinal(s, now) { s.trial = null; s.brk = null; s.vote = null; s.final = true; s.round++; s.phase = "day"; s.roundTrials = 0; s.night = null; s.dawn = null; s.reveal = null; for (const p of s.players) p.shield = null; planDay(s); say(s, "The final", now); }
 function startNight(s, now) {
-  s.phase = "night"; s.reveal = null; const a = alive(s).length;
-  s.night = { picks: {}, slept: {}, kills: killsAt(a, finalAt(s)), end: now + T(s, 120000) };
-  say(s, "Night falls", now);
+  s.phase = "night"; s.reveal = null; const a = alive(s).length, mode = recruitMode(s, now);
+  s.night = { picks: {}, slept: {}, kills: killsAt(a, finalAt(s)), end: now + T(s, 120000), ...(mode ? { mode, target: null, answer: null } : {}) };
+  say(s, "Night falls" + (mode ? ": " + OFFERS[mode] + ", no poison" + (mode === "bargain" ? " unless refused" : "") : ""), now);
 }
+// Is tonight a recruiting night? Each trigger is looked at once, at the first night it could apply (the night after the
+// Forsworn's numbers drop), and spent whether or not it fires. Returns "convert", "bargain" or null.
+function recruitMode(s, now) {
+  const rc = s.recruit; if (!rc || !s.opts.twists || s.opts.recruit === false || s.final) return null; // (recruit false: an app Table whose app can't show it yet)
+  const F = forsworn(s).length, A = alive(s).length, L = A - F, r = s.round;
+  if (!F || !L || rc.n >= RECRUIT.max) return null;
+  if (rc.early == null && rc.dealt >= RECRUIT.earlyFrom && F === rc.dealt - 1) {
+    rc.early = r; const ok = r <= Math.ceil(s.total * RECRUIT.early) && L >= RECRUIT.ratio * F; if (ok) rc.due++;
+    say(s, "Recruiting: the Forsworn fell to " + F + " in round " + r + (ok ? ", so a Whisper tonight" : ", too late or too few Loyal for a Whisper"), now);
+  }
+  if (rc.lone == null && F === 1) {
+    rc.lone = r; const ok = L >= RECRUIT.loneLoyal && roundsFor(A, finalAt(s)) - 1 >= RECRUIT.loneRounds; if (ok) rc.due++;
+    say(s, "Recruiting: one Forsworn left in round " + r + (ok ? ", so a Whisper" : ", too near the end or too few Loyal for a Whisper"), now);
+  }
+  if (rc.next === "bargain") return "bargain";
+  if (rc.due > 0) { rc.due--; return "convert"; }
+  return null;
+}
+// the chosen player answers the offer (or a bot does for itself): it counts as their tap for the night too
+function offerAnswer(s, p, v, now) {
+  const n = s.night; n.answer = v; n.slept[p.id] = true;
+  say(s, p.name + (v === "accept" ? " accepted " : " refused ") + OFFERS[n.mode], now);
+}
+// the night's offer when it ends: accepted, the chosen player is Forsworn from now on; refused (or no answer), a
+// Whisper leaves them Loyal and brings a Last Offer, and a Last Offer poisons them at dawn unless they hold Sanctuary
+// (as in Classic). Either way the dawn shows only who died, so a Whisper looks like any night nobody was poisoned.
+function resolveOffer(s, now, rnd) {
+  const n = s.night, rc = s.recruit, F = forsworn(s);
+  say(s, "Night picks (" + OFFERS[n.mode] + "): " + (F.length ? F.map((f) => f.name + " → " + (names(s, [].concat(n.picks[f.id] || [])) || "nobody")).join(", ") : "none"), now, 2000);
+  let id = n.target;
+  if (!id && n.mode === "bargain" && F.length) { // they never agreed: as on any night, the most chosen (or the house's choice), with no time left to answer
+    const c = {}; for (const f of F) for (const tg of [].concat(n.picks[f.id] || [])) if (P(s, tg) && P(s, tg).alive && P(s, tg).role !== "f") c[tg] = (c[tg] || 0) + 1;
+    const order = shuffle(Object.entries(c), rnd).sort((a, b) => b[1] - a[1]).map((x) => x[0]), loyal = alive(s).filter((p) => p.role !== "f").map((p) => p.id);
+    id = order[0] || (loyal.length ? pick(loyal, rnd) : null);
+  }
+  const p = id && P(s, id), victims = []; let saved = 0;
+  if (!p || !p.alive || p.role === "f") say(s, "Night: " + OFFERS[n.mode] + " was made to nobody" + (n.mode === "convert" ? " (the Forsworn didn’t agree in time)" : ""), now);
+  else {
+    rc.offers.push({ round: s.round, mode: n.mode, id: p.id, answer: n.answer === "accept" ? "accept" : n.answer === "refuse" ? "refuse" : null });
+    if (n.answer === "accept") { p.role = "f"; p.turned = s.round; rc.n++; rc.next = null; say(s, "Night: " + p.name + " joined the Forsworn (" + OFFERS[n.mode] + "), nobody poisoned", now); }
+    else {
+      p.refused = (p.refused || []).concat([{ round: s.round, mode: n.mode }]);
+      if (n.mode === "convert") { rc.next = "bargain"; say(s, "Night: " + p.name + (n.answer ? " refused" : " didn’t answer") + " the Whisper, nobody poisoned", now); }
+      else {
+        rc.next = null;
+        if (p.shield && p.shield.round === s.round) { saved = 1; say(s, "Night: " + p.name + (n.answer ? " refused" : " didn’t answer") + " the Last Offer, and Sanctuary held", now); }
+        else { victims.push(p.id); p.dying = true; if (!s.stats.firstBlood) s.stats.firstBlood = p.id; say(s, "Night: " + p.name + (n.answer ? " refused" : " didn’t answer") + " the Last Offer, poisoned", now); }
+      }
+    }
+  }
+  if (n.mode === "bargain" && rc.next === "bargain") rc.next = null; // (a Last Offer made to nobody isn't made again)
+  s.phase = "dawn"; s.dawn = { victims, saved, revealed: false, at: now };
+}
+// one of the Loyal is done for the night: they've tapped a name, and the chosen player has answered the offer
+const nightDone = (n, id) => !!n.slept[id] && !(n.mode && n.target === id && !n.answer);
 // the Forsworn have all chosen the same: the night waits for that, so a split vote is chosen again, not settled by lot
 function agreed(s) { const sets = forsworn(s).map((f) => [].concat(s.night.picks[f.id] || []).slice().sort().join()); return sets.every((x) => x === sets[0]); }
 function resolveNight(s, now, rnd) {
+  if (s.night.mode) return resolveOffer(s, now, rnd);
   const n = s.night, c = {}, F = forsworn(s);
   for (const f of F) for (const tg of [].concat(n.picks[f.id] || [])) if (P(s, tg) && P(s, tg).alive && P(s, tg).role !== "f") c[tg] = (c[tg] || 0) + 1;
   let order = shuffle(Object.entries(c), rnd).sort((a, b) => b[1] - a[1]).map((x) => x[0]); // (a tie, by lot)
@@ -546,10 +621,15 @@ function finishGame(s, now, early) {
 }
 function awardsOf(s) {
   const out = [], taken = new Set(), give = (title, id, why) => { if (id && !taken.has(id) && P(s, id)) { taken.add(id); out.push({ title, id, name: P(s, id).name, why }); } };
-  const hitF = {}, hitL = {}; for (const v of s.stats.votes) for (const [voter, tg] of Object.entries(v.ballots)) { const p = P(s, tg); if (!p) continue; (p.role === "f" ? hitF : hitL)[voter] = ((p.role === "f" ? hitF : hitL)[voter] || 0) + 1; }
+  const fAt = (p, r) => p.role === "f" && !(p.turned && p.turned >= r); // (a recruit was Loyal at every vote before the night they joined)
+  const hitF = {}, hitL = {}; for (const v of s.stats.votes) for (const [voter, tg] of Object.entries(v.ballots)) { const p = P(s, tg); if (!p) continue; const o = fAt(p, v.round) ? hitF : hitL; o[voter] = (o[voter] || 0) + 1; }
   const best = (o) => { const e = Object.entries(o).sort((a, b) => b[1] - a[1]); return e.length && (e.length < 2 || e[0][1] > e[1][1]) ? e[0] : null; };
   let b = best(hitF); if (b) give("The Sharpest Eye", b[0], "voted against a Forsworn " + b[1] + (b[1] === 1 ? " time" : " times"));
-  const F = s.players.filter((p) => p.role === "f"); const dec = F.map((p) => [p.id, (s.stats.against[p.id] || []).length]).sort((a, c) => a[1] - c[1])[0]; if (dec) give("The Grand Deceiver", dec[0], dec[1] ? "was Forsworn, but had only " + dec[1] + (dec[1] === 1 ? " vote" : " votes") + " against them all night" : "was Forsworn, but had no votes against them all night");
+  // recruiting (Classic's awards): the first to join the Forsworn, and the last to say no and stay Loyal
+  const turn = s.players.filter((p) => p.turned && p.role === "f").sort((a, c) => a.turned - c.turned)[0]; if (turn) give("The Turncoat", turn.id, "joined the Forsworn on night " + turn.turned);
+  const no = s.players.filter((p) => (p.refused || []).length && p.role !== "f").sort((a, c) => c.refused[c.refused.length - 1].round - a.refused[a.refused.length - 1].round)[0];
+  if (no) { const x = no.refused[no.refused.length - 1]; give("Couldn’t Be Bought", no.id, x.mode === "bargain" ? "refused the Forsworn’s Last Offer on night " + x.round : "said no to the Forsworn on night " + x.round); }
+  const F = s.players.filter((p) => p.role === "f"); const dec = F.filter((p) => !taken.has(p.id)).map((p) => [p.id, (s.stats.against[p.id] || []).length]).sort((a, c) => a[1] - c[1])[0]; if (dec) give("The Grand Deceiver", dec[0], dec[1] ? "was Forsworn, but had only " + dec[1] + (dec[1] === 1 ? " vote" : " votes") + " against them all night" : "was Forsworn, but had no votes against them all night");
   b = best(s.stats.wins); if (b) give("Trial Machine", b[0], "won " + b[1] + (b[1] === 1 ? " Trial" : " Trials"));
   b = best(Object.fromEntries(Object.entries(s.stats.against).map(([k, v]) => [k, v.length]))); if (b) give("The Lightning Rod", b[0], "had " + b[1] + (b[1] === 1 ? " vote" : " votes") + " against them, more than anyone else");
   if (s.stats.firstBlood) give("First Blood", s.stats.firstBlood, "was the first to be poisoned");
@@ -607,8 +687,8 @@ function lastCalls(s, now) {
   if (s.phase === "trust" && s.trust && !s.trust.result) return cut(s.trust, "end", A.filter((p) => !s.trust.votes[p.id]).length);
   if (s.phase === "night" && s.night) {
     const n = s.night, F = forsworn(s);
-    if (!F.every((f) => [].concat(n.picks[f.id] || []).length >= Math.min(n.kills, A.length - F.length)) || !agreed(s)) return false;
-    return cut(n, "end", A.filter((p) => p.role !== "f" && !n.slept[p.id]).length);
+    if (!F.every((f) => [].concat(n.picks[f.id] || []).length >= Math.min(picksOf(n), A.length - F.length)) || !agreed(s)) return false;
+    return cut(n, "end", A.filter((p) => p.role !== "f" && !nightDone(n, p.id)).length);
   }
   return false;
 }
@@ -648,7 +728,13 @@ export function tick(s, now, ctx) {
   if (s.phase === "reveal" && s.reveal && s.reveal.roleAt && now >= s.reveal.roleAt && !s.reveal.shown) { s.reveal.shown = true; P(s, s.reveal.id).revealed = true; mark(); }
   if (s.phase === "night") {
     const n = s.night, A = alive(s), F = forsworn(s);
-    const fDone = F.every((f) => [].concat(n.picks[f.id] || []).length >= Math.min(n.kills, A.length - F.length)) && agreed(s), lDone = A.filter((p) => p.role !== "f").every((p) => n.slept[p.id]);
+    const fDone = F.every((f) => [].concat(n.picks[f.id] || []).length >= Math.min(picksOf(n), A.length - F.length)) && agreed(s);
+    // an offer goes to the chosen player's phone the moment the Forsworn agree, and they get at least RECRUIT.answer to answer it
+    if (n.mode && fDone && !n.target && F.length) {
+      const id = [].concat(n.picks[F[0].id] || [])[0], p = id && P(s, id);
+      if (p && p.alive && p.role !== "f") { n.target = id; n.asked = now; n.end = Math.max(n.end, now + T(s, RECRUIT.answer)); say(s, OFFERS[n.mode][0].toUpperCase() + OFFERS[n.mode].slice(1) + " goes to " + p.name, now); mark(); }
+    }
+    const lDone = A.filter((p) => p.role !== "f").every((p) => nightDone(n, p.id)) && (!n.mode || !!n.answer || !F.length);
     if ((fDone && lDone) || now >= n.end) { resolveNight(s, now, rnd); mark(); }
   }
   if (s.phase === "trust") {
@@ -673,7 +759,7 @@ export function act(s, pid, a, now, ctx) {
   if (s.paused && !["pause", "tool", "words", "chat", "whisper"].includes(a && a.a)) return need(false, "The game is paused. Wait for the host to carry on.");
   switch (a && a.a) {
     // --- the lobby and the oath
-    case "opts": { if (!dir || s.phase !== "lobby") return need(false); const o = a.opts || {}; if (["secret", "public"].includes(o.shield)) s.opts.shield = o.shield; if (typeof o.prize === "string") s.opts.prize = clip(o.prize.trim(), 80) || PRIZE0; if (Array.isArray(o.prizes)) s.opts.prizes = o.prizes.filter((x) => x && x.what).slice(0, 2).map((x) => ({ at: +x.at === 1 ? 1 : 0.5, what: clip(x.what, 80) })); if (typeof o.title === "string") s.opts.title = clip(o.title.trim(), 40) || "The Betrayal"; if (typeof o.twists === "boolean") s.opts.twists = o.twists; if (typeof o.courses === "boolean") s.opts.courses = o.courses; if (["short", "normal", "long"].includes(o.talk)) s.opts.talk = o.talk; return done(); }
+    case "opts": { if (!dir || s.phase !== "lobby") return need(false); const o = a.opts || {}; if (["secret", "public"].includes(o.shield)) s.opts.shield = o.shield; if (typeof o.prize === "string") s.opts.prize = clip(o.prize.trim(), 80) || PRIZE0; if (Array.isArray(o.prizes)) s.opts.prizes = o.prizes.filter((x) => x && x.what).slice(0, 2).map((x) => ({ at: +x.at === 1 ? 1 : 0.5, what: clip(x.what, 80) })); if (typeof o.title === "string") s.opts.title = clip(o.title.trim(), 40) || "The Betrayal"; if (typeof o.twists === "boolean") s.opts.twists = o.twists; if (typeof o.recruit === "boolean") s.opts.recruit = o.recruit; if (typeof o.courses === "boolean") s.opts.courses = o.courses; if (["short", "normal", "long"].includes(o.talk)) s.opts.talk = o.talk; return done(); }
     case "bots": { if (!dir || !(s.test || s.practice) || s.phase !== "lobby") return need(false); addBots(s, Math.min(s.practice ? 16 : MAXP, Math.max(s.players.length + 1, +v || 8)), now, rnd); return done(); }
     case "start": {
       if (!dir || s.phase !== "lobby") return need(false);
@@ -729,7 +815,9 @@ export function act(s, pid, a, now, ctx) {
     case "told": { if (!it || it.k !== "truths" || (pid !== it.teller && !dir) || it.stage !== "prep" || !it.lie) return need(false, "Choose which one is the lie first."); it.stage = "open"; it.from = now; it.end = now + T(s, OPEN.truths * 1000); return done(); }
     // --- the Reckoning, the night, the end
     case "ballot": { if (s.phase !== "vote") return need(false, s.phase === "talk" ? "The vote opens when the talking time is over." : "The vote has closed."); const tg = P(s, v); if (!tg || !tg.alive || v === pid || v === s.vote.immune || (s.vote.revote && !s.vote.revote.includes(v))) return need(false); if (me.alive) s.vote.ballots[pid] = v; else s.vote.calls[pid] = v; return done(); }
-    case "pick": { if (s.phase !== "night") return need(false, "The night is over."); if (!me.alive || me.role !== "f") return need(false); const tg = P(s, v); if (!tg || !tg.alive || tg.role === "f") return need(false); const n = s.night, cur = [].concat(n.picks[pid] || []); n.picks[pid] = n.kills > 1 ? (cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat([v]).slice(-n.kills)) : [v]; return done(); }
+    case "pick": { if (s.phase !== "night") return need(false, "The night is over."); if (!me.alive || me.role !== "f") return need(false); const tg = P(s, v); if (!tg || !tg.alive || tg.role === "f") return need(false); const n = s.night, k = picksOf(n), cur = [].concat(n.picks[pid] || []); if (n.target) return need(false, "Your choice has already gone to " + P(s, n.target).name + "’s phone, so it can’t be changed now."); n.picks[pid] = k > 1 ? (cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat([v]).slice(-k)) : [v]; return done(); }
+    // the chosen player's answer to the Whisper or the Last Offer
+    case "offer": { const n = s.night; if (s.phase !== "night" || !n || !n.mode || n.target !== pid || !me.alive || !["accept", "refuse"].includes(v)) return need(false, "Too late. The night is over."); if (n.answer) return need(false, "You’ve already answered."); offerAnswer(s, me, v, now); return done(); }
     case "whisper": { if (!chatting(s, me) || !WHISPERS[+v]) return need(false); chat(s, pid, WHISPERS[+v], now); return done(); }
     case "chat": {
       const text = String(v || "").replace(/\s+/g, " ").trim(); if (!text) return need(false, "Type something first.");
@@ -761,7 +849,7 @@ export function act(s, pid, a, now, ctx) {
       const r = (s.ratings = s.ratings || {}); if (r[pid]) return need(false, "You’ve already rated it. Thank you.");
       r[pid] = +v; say(s, me.name + " rated the game " + +v + " out of 5", now); return done();
     }
-    case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
+    case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false, turned: null, refused: null })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
   }
   return need(false);
 }
@@ -801,7 +889,7 @@ function deal(s, now, rnd) {
   const yes = shuffle(live.filter((p) => p.optIn === "yes"), rnd), any = shuffle(live.filter((p) => !p.optIn || p.optIn === "any"), rnd), no = shuffle(live.filter((p) => p.optIn === "no"), rnd);
   const chosen = [...yes, ...any, ...no].slice(0, k).map((p) => p.id);
   for (const p of s.players) { p.role = !p.left && chosen.includes(p.id) ? "f" : "l"; p.acked = false; }
-  s.phase = "roles"; s.finalAt = finalFor(n); s.total = roundsFor(n, s.finalAt); say(s, "Roles dealt: " + k + " Forsworn (" + names(s, chosen) + ")", now);
+  s.phase = "roles"; s.finalAt = finalFor(n); s.total = roundsFor(n, s.finalAt); s.recruit = { dealt: k, n: 0, due: 0, early: null, lone: null, next: null, offers: [] }; say(s, "Roles dealt: " + k + " Forsworn (" + names(s, chosen) + ")", now);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -812,10 +900,10 @@ export function viewFor(s, pid, now) {
   const o = {
     mode: "modern", test: !!s.test, ...(s.practice ? { practice: true } : {}), ver: s.ver, now, phase: s.phase, round: s.round, final: s.final, pot: s.pot, potCap: s.opts.potCap, title: s.opts.title,
     tiers: (s.opts.prizes || []).length > 0, director: s.director ? { id: s.director, name: (P(s, s.director) || {}).name } : null,
-    players: s.players.filter((p) => !p.left).map((p) => ({ id: p.id, name: p.name, color: p.color, bot: p.bot || undefined, alive: p.alive || !!p.dying, role: role(p), shield: p.shield && !p.shield.secret && p.shield.round === s.round ? true : false, optedIn: s.phase === "oath" ? !!p.optIn : undefined, acked: s.phase === "roles" ? !!p.acked : undefined })),
+    players: s.players.filter((p) => !p.left).map((p) => ({ id: p.id, name: p.name, color: p.color, bot: p.bot || undefined, alive: p.alive || !!p.dying, role: role(p), shield: p.shield && !p.shield.secret && p.shield.round === s.round ? true : false, joined: over && p.turned ? p.turned : undefined, optedIn: s.phase === "oath" ? !!p.optIn : undefined, acked: s.phase === "roles" ? !!p.acked : undefined })),
     paused: s.paused ? s.paused.at : null, brk: s.brk, done: { tempt: !!s.done.tempt, starter: !!s.done.starter, main: !!s.done.main, dessert: !!s.done.dessert }, roundTrials: s.roundTrials || 0,
   };
-  if (s.phase === "lobby") o.opts = { shield: s.opts.shield, twists: s.opts.twists, courses: s.opts.courses, talk: talkOf(s.opts), prize: me && s.director === pid ? s.opts.prize : undefined, coins: me && s.director === pid ? s.opts.prize === PRIZE0 : undefined, prizes: me && s.director === pid ? s.opts.prizes : undefined, title: s.opts.title };
+  if (s.phase === "lobby") o.opts = { shield: s.opts.shield, twists: s.opts.twists, recruit: s.opts.recruit !== false, courses: s.opts.courses, talk: talkOf(s.opts), prize: me && s.director === pid ? s.opts.prize : undefined, coins: me && s.director === pid ? s.opts.prize === PRIZE0 : undefined, prizes: me && s.director === pid ? s.opts.prizes : undefined, title: s.opts.title };
   if (s.phase === "day") o.next = stepLabel(s, s.steps[s.stepAt]) || "The Reckoning";
   if (based(s)) o.locked = Object.keys(TRIALS).filter((k) => !BASE_TRIALS.includes(k)).map((k) => TRIALS[k].title); // what a pass would add
   if (s.trial) {
@@ -848,10 +936,15 @@ export function viewFor(s, pid, now) {
   }
   if (s.vote && ["talk", "vote"].includes(s.phase)) o.vote = { stage: s.vote.stage, talkEnd: s.vote.talkEnd, voteEnd: s.vote.voteEnd, revote: s.vote.revote, tie: !!s.vote.tie, voted: Object.keys(s.vote.ballots).length, of: alive(s).length, second: !!s.vote.second, mine: me ? s.vote.ballots[pid] || s.vote.calls[pid] || null : null, secret: s.vote.secret, immune: s.vote.immune || null };
   if (s.reveal && s.phase === "reveal") { const p = P(s, s.reveal.id); o.reveal = { id: p.id, name: p.name, counts: s.reveal.counts, byLot: s.reveal.byLot, cast: s.reveal.cast, roleAt: s.reveal.roleAt, role: s.reveal.shown ? p.role : null, called: s.reveal.shown || s.reveal.secret ? s.reveal.called.map((g) => (P(s, g) || {}).name) : [], secret: s.reveal.secret, words: s.reveal.words || null }; }
-  if (s.phase === "night") o.night = { end: s.night.end, kills: s.night.kills, done: me ? (me.role === "f" ? [].concat(s.night.picks[pid] || []).length >= s.night.kills : !!s.night.slept[pid]) : undefined };
+  // (the night looks the same on every phone, and on the TV: only the Forsworn learn it's a recruiting night, and only
+  // the chosen player's phone carries the offer, in me.offer)
+  if (s.phase === "night") { const n = s.night, fm = me && me.alive && me.role === "f"; o.night = { end: n.end, kills: fm ? picksOf(n) : n.kills, done: me ? (me.role === "f" ? [].concat(n.picks[pid] || []).length >= picksOf(n) : nightDone(n, pid)) : undefined }; }
   if (s.phase === "dawn") {
     const d = s.dawn, lk = s.stats.likely || {};
-    o.dawn = { revealed: d.revealed, victims: d.revealed ? d.victims.map((id) => P(s, id).name) : null, saved: d.revealed ? d.saved : null, lastEnd: d.lastEnd };
+    // with twists on, a night with nobody poisoned may have been a Whisper: then whether Sanctuary saved anyone isn't
+    // said (unsure), so a recruiting night looks like a night Sanctuary held
+    const unsure = !!s.opts.twists && !d.victims.length;
+    o.dawn = { revealed: d.revealed, victims: d.revealed ? d.victims.map((id) => P(s, id).name) : null, saved: d.revealed ? (unsure ? 0 : d.saved) : null, unsure: d.revealed && unsure ? true : undefined, lastEnd: d.lastEnd };
     // the table's own verdict on the dead, from Most Likely To
     if (d.revealed) { o.dawn.likely = d.victims.filter((id) => lk[id]).map((id) => [P(s, id).name, lk[id]]); }
   }
@@ -861,8 +954,13 @@ export function viewFor(s, pid, now) {
   if (over) o.result = { ...s.result, to: s.result.to.map((id) => P(s, id).name), honour: s.honour ? Object.entries(s.honour.choices).map(([id, c]) => [P(s, id).name, c]) : null };
   if (me) {
     o.me = { id: me.id, name: me.name, left: me.left || undefined, alive: me.alive && !me.dying, director: s.director === pid, role: s.phase === "lobby" || s.phase === "oath" ? null : me.role, optIn: me.optIn, acked: me.acked, shield: me.shield && me.shield.round === s.round && me.role !== "f" ? true : false, ghostPts: !me.alive && !me.left ? (s.stats.ghostPts || {})[pid] || 0 : undefined };
-    if (me.role === "f" && !["lobby", "oath"].includes(s.phase)) o.me.allies = s.players.filter((p) => p.role === "f" && p.id !== pid).map((p) => ({ name: p.name, alive: p.alive }));
+    if (me.role === "f" && !["lobby", "oath"].includes(s.phase)) o.me.allies = s.players.filter((p) => p.role === "f" && p.id !== pid).map((p) => ({ name: p.name, alive: p.alive, ...(p.turned ? { joined: p.turned } : {}) }));
+    if (me.turned && me.role === "f") o.me.joined = me.turned; // the night this player joined the Forsworn
+    if (me.role === "f" && s.recruit && s.recruit.offers.length) o.me.offers = s.recruit.offers.map((x) => ({ round: x.round, mode: x.mode, name: (P(s, x.id) || {}).name, answer: x.answer }));
     if (s.phase === "night" && me.alive) {
+      const n = s.night;
+      if (me.role === "f" && n.mode) o.me.recruit = { mode: n.mode, target: n.target ? P(s, n.target).name : null, answer: n.answer || null };
+      if (n.mode && n.target === pid) o.me.offer = { mode: n.mode, end: n.end, answer: n.answer || null, slept: !!n.slept[pid], sanct: n.mode === "bargain" && !!me.shield && me.shield.round === s.round };
       if (me.role === "f") { o.me.targets = alive(s).filter((p) => p.role !== "f").map((p) => p.id); o.me.picks = Object.fromEntries(forsworn(s).map((f) => [f.name, [].concat(s.night.picks[f.id] || []).map((id) => P(s, id).name)])); o.me.mine = [].concat(s.night.picks[pid] || []); o.me.sanct = alive(s).filter((p) => p.shield && !p.shield.secret && p.shield.round === s.round).map((p) => p.name); }
     }
     if (s.phase === "dawn" && !s.dawn.revealed && s.dawn.victims.includes(pid)) o.me.victim = true;
@@ -872,7 +970,7 @@ export function viewFor(s, pid, now) {
       o.me.chat = lines.slice(-40); o.me.whisperSay = WHISPERS;
       if (s.phase === "night") o.me.whispers = lines.slice(-12);
     }
-    if (s.phase === "night" && me.alive && me.role === "f" && forsworn(s).every((f) => [].concat(s.night.picks[f.id] || []).length >= Math.min(s.night.kills, alive(s).length - forsworn(s).length)) && !agreed(s)) o.me.split = true;
+    if (s.phase === "night" && me.alive && me.role === "f" && forsworn(s).every((f) => [].concat(s.night.picks[f.id] || []).length >= Math.min(picksOf(s.night), alive(s).length - forsworn(s).length)) && !agreed(s)) o.me.split = true;
     if (s.trial && s.trial.stage === "done" && s.trial.sanct === pid) o.me.wonSanct = me.role === "f" ? "wasted" : "yes";
     if (s.phase === "end") { o.me.won = s.result.to.includes(pid); o.me.rated = (s.ratings || {})[pid] || 0; }
     if (s.cast && s.cast.id === pid && !s.cast.used && me.alive) o.me.cast = true;

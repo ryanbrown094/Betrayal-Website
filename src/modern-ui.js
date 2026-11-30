@@ -207,7 +207,7 @@ function needsMe() {
   if (it && it.stage === "prep" && it.k === "truths" && it.teller === me.id) return "turn" + t.i;
   if (it && it.stage === "open" && it.k === "actor" && it.actor === me.id) return "turn" + t.i;
   if (V.phase === "vote") return "vote" + V.round + (V.vote.second ? "b" : "") + (V.vote.tie ? "t" : "");
-  if (V.phase === "night") return "night" + V.round;
+  if (V.phase === "night") return "night" + V.round + (me.offer ? "o" : ""); // (and once more when an offer reaches this phone)
   if (V.phase === "trust") return "trust" + V.round;
   if (V.phase === "honour" && me.role === "f") return "honour";
   return "";
@@ -461,7 +461,7 @@ function lobby(me) {
   <label class="l" style="margin-top:12px">Talking time</label><div class="grid3">${[["short", "Short"], ["normal", "Normal"], ["long", "Long"]].map(([v, t]) => `<button class="btn ${(o.talk || "normal") === v ? "on" : "dark"} sm" data-a="opt" data-k="talk" data-v="${v}">${t}</button>`).join("")}</div>
   <p class="small">Before each vote, the table talks about who to vote out for ${{ short: "20 seconds a player, and three minutes at most", long: "45 seconds a player, and six minutes at most", normal: "30 seconds a player, and four minutes at most" }[o.talk || "normal"]}.</p>
   <label class="l" style="margin-top:12px">Twists</label>${two("twists", [true, "On"], [false, "Off"])}
-  <p class="small">${o.twists ? "Twists are surprises that each come once in the evening: the Casting Vote, the Temptation, the Crown, and the Confessor in the final. Each phone explains them when they happen." : "No twists, for a simpler game. This is good for a first game."}</p>
+  <p class="small">${o.twists ? "Twists are surprises that each come once in the evening: the Casting Vote, the Temptation, the Crown, and the Confessor in the final. " + (o.recruit ? "If the Forsworn are losing badly, they may also get the Whisper, a secret offer to one of the Loyal to change sides. " : "") + "Each phone explains them when they happen." : "No twists, for a simpler game. This is good for a first game."}</p>
   ${closesLine()}<div style="height:12px"></div>${btn(n < 8 ? `Waiting for ${plural(8 - n, "more player")}` : `Start with ${n} players`, "start", null, "big", n < 8 ? " disabled" : "")}
   <p class="small center">A TV is optional. To use one, open <b>${esc(SITE)}/t/${CODE}</b> on a laptop connected to the TV, or cast it from there.</p></div>`;
   return h + reportLink();
@@ -663,13 +663,44 @@ function night(me) {
   if (!me.alive) return `<div class="eyebrow">the night</div><h1>Heads down</h1><p class="sub">It’s night, and the Forsworn are secretly choosing someone to poison. You’re a Ghost, so just watch quietly.</p>`;
   if (me.role === "f") {
     const votes = {}; for (const ps of Object.values(me.picks || {})) for (const nm of ps) votes[nm] = (votes[nm] || 0) + 1;
-    h += `${me.split ? `<div class="banner">You haven’t all chosen the same yet. The night waits until you agree. If time runs out first, whoever was chosen most is the target.</div>` : ""}<div class="card hot"><p>${n.kills > 1 ? "Choose " + n.kills + " people to poison tonight. All the Forsworn must choose the same " + n.kills + "." : "Choose who is poisoned tonight. All the Forsworn must choose the same person."}${me.sanct && me.sanct.length ? ` <b>${esc(andList(me.sanct))}</b> ${me.sanct.length > 1 ? "have" : "has"} Sanctuary, so poison won’t work on them.` : ""}</p>
+    const rc = me.recruit, wh = me.chat ? `<details class="more whisp"${me.chat.length ? " open" : ""}><summary>Talk to the Forsworn${me.chat.length ? " · " + me.chat.length : ""}</summary>${chatBox(me)}</details>` : "";
+    if (rc && rc.target) return h + offerSent(rc) + pickList(me.targets.map(P), "pick", me.mine) + wh; // the offer is on its way, and the choice can't change now (the list stays, so the phone looks as on any night)
+    h += `${me.split ? `<div class="banner">You haven’t all chosen the same yet. The night waits until you agree. ${rc ? (rc.mode === "convert" ? "If time runs out first, nobody is asked tonight." : "If time runs out first, whoever was chosen most is poisoned, with no chance to answer.") : "If time runs out first, whoever was chosen most is the target."}</div>` : ""}<div class="card hot"><p>${rc ? recruitAsk(rc, me) : n.kills > 1 ? "Choose " + n.kills + " people to poison tonight. All the Forsworn must choose the same " + n.kills + "." : "Choose who is poisoned tonight. All the Forsworn must choose the same person."}${!rc && me.sanct && me.sanct.length ? ` <b>${esc(andList(me.sanct))}</b> ${me.sanct.length > 1 ? "have" : "has"} Sanctuary, so poison won’t work on them.` : ""}</p>
     ${Object.entries(me.picks || {}).filter(([nm]) => nm !== me.name).map(([nm, ps]) => `<p class="small">${ps.length ? esc(nm) + " chose " + esc(andList(ps)) + "." : esc(nm) + " hasn’t chosen yet."}</p>`).join("")}<p class="small">You’ve chosen ${(me.mine || []).length} of ${n.kills}.</p></div>`;
-    const wh = me.chat ? `<details class="more whisp"${me.chat.length ? " open" : ""}><summary>Talk to the Forsworn${me.chat.length ? " · " + me.chat.length : ""}</summary>${chatBox(me)}</details>` : "";
-    return h + pickList(me.targets.map(P), "pick", me.mine, (p) => (votes[p.name] ? `<b class="tag">${votes[p.name]}</b>` : "") + ((me.sanct || []).includes(p.name) ? `<b class="tag sanct">Sanctuary</b>` : "")) + (me.mine && me.mine.length >= n.kills ? `<p class="small center" style="margin-top:10px">${me.split ? "Change yours to match, or persuade them to change theirs." : "Chosen. You can still change it until everyone is done."}</p>` : "") + wh;
+    return h + pickList(me.targets.map(P), "pick", me.mine, (p) => (votes[p.name] ? `<b class="tag">${votes[p.name]}</b>` : "") + ((me.sanct || []).includes(p.name) ? `<b class="tag sanct">Sanctuary</b>` : "")) + (me.mine && me.mine.length >= n.kills ? `<p class="small center" style="margin-top:10px">${me.split ? "Change yours to match, or persuade them to change theirs." : rc ? "Chosen. You can still change it until all the Forsworn agree. Then it goes to their phone." : "Chosen. You can still change it until everyone is done."}</p>` : "") + wh;
   }
   h += `<p>Tap the person you suspect most. Nothing happens to them. Tapping just keeps the Forsworn hidden.</p>`;
-  return h + (n.done ? `<div class="done">${ico("moon")}<div>Done. Keep your head down until morning.</div></div>` : pickList(alive().filter((p) => p.id !== me.id), "sleep"));
+  // the one the Forsworn chose for the Whisper or the Last Offer: the same screen as everyone's, with their offer behind a tap
+  const tapped = me.offer ? me.offer.slept : n.done;
+  return h + (tapped ? `<div class="done">${ico("moon")}<div>Done. Keep your head down until morning.</div></div>` : pickList(alive().filter((p) => p.id !== me.id), "sleep")) + (me.offer ? offerCard(me.offer) : "");
+}
+// the Forsworn's task on a recruiting night (the Whisper, or the Last Offer after a refusal)
+function recruitAsk(rc, me) {
+  const sa = me.sanct && me.sanct.length ? ` <b>${esc(andList(me.sanct))}</b> ${me.sanct.length > 1 ? "have" : "has"} Sanctuary. If they refuse, it still protects them.` : "";
+  return rc.mode === "convert"
+    ? "Tonight there’s no poison. Instead, it’s a Whisper. Choose one of the Loyal to invite onto your side. All the Forsworn must choose the same person. Their phone asks them in secret. If they accept, they become Forsworn. If they refuse, they stay Loyal, and you’ll know they said no."
+    : "Tonight is the Last Offer. Choose one of the Loyal. They must join you, or be poisoned. All the Forsworn must choose the same person. Their phone asks them in secret. If they refuse, or don’t answer in time, they’re poisoned at dawn." + sa;
+}
+// what the Forsworn see once their offer has gone, and the answer when it comes
+function offerSent(rc) {
+  const nm = `<b>${esc(rc.target)}</b>`, what = rc.mode === "convert" ? "Whisper" : "Last Offer";
+  const said = !rc.answer ? `Waiting for their answer… If they don’t answer before the clock runs out, that counts as no.${rc.mode === "bargain" ? " Then the poison reaches them at dawn." : ""}`
+    : rc.answer === "accept" ? `${nm} accepted. They’re Forsworn from dawn, and they’ll see who you are.`
+    : rc.mode === "convert" ? `${nm} refused. They stay Loyal, and they know the Forsworn wanted them. On a later night, you’ll make a Last Offer: someone must join you, or be poisoned.`
+    : `${nm} refused. The poison reaches them at dawn, unless Sanctuary protects them.`;
+  return `<div class="card hot"><p>Your ${what} has gone to ${nm}’s phone.</p><p>${said}</p>${clock(V.night.end)}</div>`;
+}
+// the chosen player's offer: behind a tap, like the role, so a glance at their phone shows an ordinary night
+let offerOpen = "";
+function offerCard(o) {
+  const k = "o" + V.round;
+  if (offerOpen !== k) return `<div style="height:14px"></div><div class="veil still" data-a="offer1"><div><div class="eyebrow">the night</div><h2>Hold your phone close</h2><p class="sub">There’s something for you. Tap here when nobody else can see your screen.</p></div></div>`;
+  const hide = `<div style="height:10px"></div>${btn("Hide this", "offer0", null, "ghost sm")}`;
+  if (o.answer) return `<div style="height:14px"></div><div class="card hot"><p>${o.answer === "accept" ? "You’ve joined the Forsworn. Keep your head down. At dawn, tap Your role to see who the others are." : o.mode === "convert" ? "You refused. You stay Loyal. The Forsworn will know you said no." : o.sanct ? "You refused. You hold Sanctuary tonight, so it protects you from the poison." : "You refused. You stay Loyal, and the poison will reach you at dawn."}</p>${hide}</div>`;
+  return `<div style="height:14px"></div><div class="card hot"><div class="eyebrow">${o.mode === "convert" ? "a whisper" : "the last offer"}</div><p>${o.mode === "convert"
+    ? "The Forsworn want you on their side. If you accept, you’re Forsworn from now on, and you win only if a Forsworn survives. If you refuse, you stay Loyal, and they’ll know you said no."
+    : "The Forsworn have chosen you. Join them, or be poisoned tonight. If you accept, you’re Forsworn from now on, and you win only if a Forsworn survives. If you refuse, you’re poisoned at dawn as one of the Loyal." + (o.sanct ? " You hold Sanctuary tonight, so if you refuse, it protects you." : "")}</p>
+  <p class="small">If you don’t answer before the clock runs out, that counts as no. ${clock(o.end)}</p><div class="grid2">${btn("Accept", "offer", "accept", "big blood")}${btn("Refuse", "offer", "refuse", "big verd")}</div>${hide}</div>`;
 }
 // the Forsworn's conversation: what's been said, the set phrases, and a line to type (the night's panel, and Your role)
 function chatBox(me) {
@@ -682,7 +713,7 @@ function chatBox(me) {
 function rolePanel(me) {
   if (myrole === 1) return `<div class="veil" data-a="myrole2"><div><div class="eyebrow">your role</div><h2>Hold your phone close</h2><p class="sub">Your secret role is about to appear. Tap here when nobody else can see your screen.</p></div></div><div style="height:12px"></div>${btn("Back to the game", "myrole0", null, "ghost sm")}`;
   const f = me.role === "f";
-  return `<div class="card role ${f ? "f" : "l"}" data-fx="role"><div class="sigil">${ART.bigSeal(f ? "t" : "good", f ? "blade" : "candle")}</div><h1>${f ? "Forsworn" : "Loyal"}</h1>${f ? (me.allies && me.allies.length ? `<p>The other Forsworn ${me.allies.length > 1 ? "are" : "is"} <b>${esc(andList(me.allies.map((a) => a.name)))}</b>.${me.allies.some((a) => !a.alive) ? " " + esc(andList(me.allies.filter((a) => !a.alive).map((a) => a.name))) + (me.allies.filter((a) => !a.alive).length > 1 ? " are" : " is") + " out of the game." : ""}</p>` : `<p>You’re the only Forsworn. Trust nobody.</p>`) : `<p class="sub">You’re Loyal, on the honest side. Find the Forsworn, the secret traitors, and vote them out.</p>`}</div>
+  return `<div class="card role ${f ? "f" : "l"}" data-fx="role"><div class="sigil">${ART.bigSeal(f ? "t" : "good", f ? "blade" : "candle")}</div><h1>${f ? "Forsworn" : "Loyal"}</h1>${f ? (me.allies && me.allies.length ? `<p>The other Forsworn ${me.allies.length > 1 ? "are" : "is"} <b>${esc(andList(me.allies.map((a) => a.name)))}</b>.${me.allies.some((a) => !a.alive) ? " " + esc(andList(me.allies.filter((a) => !a.alive).map((a) => a.name))) + (me.allies.filter((a) => !a.alive).length > 1 ? " are" : " is") + " out of the game." : ""}</p>` : `<p>You’re the only Forsworn. Trust nobody.</p>`) : `<p class="sub">You’re Loyal, on the honest side. Find the Forsworn, the secret traitors, and vote them out.</p>`}${f && me.joined ? `<p class="small">You joined the Forsworn on night ${me.joined}. You win only if a Forsworn survives.</p>` : ""}${f && me.offers && me.offers.length ? `<ul class="small">${me.offers.map((x) => `<li>Night ${x.round}: ${x.mode === "convert" ? "a Whisper" : "the Last Offer"} to ${esc(x.name)}, who ${x.answer === "accept" ? "joined the Forsworn" : x.answer === "refuse" ? "refused" : "didn’t answer"}.</li>`).join("")}</ul>` : ""}</div>
   ${me.chat ? `<h2 class="sec">Talk to the Forsworn</h2>${chatBox(me)}` : ""}<div style="height:14px"></div>${btn("Hide my role", "myrole0", null, "big")}`;
 }
 function dawn(me) {
@@ -694,7 +725,7 @@ function dawn(me) {
   const v = d.victims || [];
   if (v.includes(me.name) && d.lastEnd) return `<div class="card hot center"><h1>Your last words</h1><p class="sub">Stand up and tell everyone you were poisoned. Then say anything you like before the time runs out. After that, you’re a Ghost: out of the game, but still watching.</p><p class="bigclock">${clock(d.lastEnd)}</p></div>` + dirCard(btn("On to the next round", "cont"));
   return `<div class="eyebrow">dawn</div><h1 class="slow" data-fx="dawn">${v.length ? andList(v.map(nb)) + (v.length > 1 ? " were" : " was") + " poisoned" : "Nobody was poisoned"}</h1>
-  <p class="sub">${v.length ? "The Forsworn poisoned them in the night." + (d.lastEnd ? " Time for last words: " + clock(d.lastEnd) : "") : d.saved ? "The Forsworn chose someone, but Sanctuary protected them." : "The night passed quietly."}</p>${v.includes(me.name) ? `<div class="banner ghost">${ico("ghost")}<span>You were poisoned, so you’re a Ghost now. You can still watch and play some Trials.</span></div>` : ""}${epitaphs(d)}` + dirCard(btn("On to the next round", "cont")) + waitHost();
+  <p class="sub">${v.length ? "The Forsworn poisoned them in the night." + (d.lastEnd ? " Time for last words: " + clock(d.lastEnd) : "") : d.unsure ? "Nobody was poisoned last night. Sanctuary may have protected the one the Forsworn chose. Or something else happened in the dark." : d.saved ? "The Forsworn chose someone, but Sanctuary protected them." : "The night passed quietly."}</p>${v.includes(me.name) ? `<div class="banner ghost">${ico("ghost")}<span>You were poisoned, so you’re a Ghost now. You can still watch and play some Trials.</span></div>` : ""}${epitaphs(d)}` + dirCard(btn("On to the next round", "cont")) + waitHost();
 }
 function trust(me) {
   const t = V.trust;
@@ -718,7 +749,7 @@ function end(me) {
   ${me.won ? `<div class="banner sanct">${ico("crown")}<span>You won.</span></div>` : ""}
   ${rateCard(me)}
   ${r.peeked && r.peeked.length ? `<p class="small">The host used the emergency tool to look at everyone’s role in round ${r.peeked.join(", ")}.</p>` : ""}
-  <h2 class="sec">Who was who</h2><ul class="roster">${V.players.slice().sort((a, b) => (a.role === "f" ? 0 : 1) - (b.role === "f" ? 0 : 1)).map((p) => `<li class="${p.role === "f" ? "f" : "l"}">${ART.seal(p)}<span>${esc(p.name)}${p.alive ? "" : ` <i>out</i>`}</span><em>${p.role === "f" ? "Forsworn" : "Loyal"}</em></li>`).join("")}</ul>
+  <h2 class="sec">Who was who</h2><ul class="roster">${V.players.slice().sort((a, b) => (a.role === "f" ? 0 : 1) - (b.role === "f" ? 0 : 1)).map((p) => `<li class="${p.role === "f" ? "f" : "l"}">${ART.seal(p)}<span>${esc(p.name)}${p.alive ? "" : ` <i>out</i>`}${p.joined ? ` <i>joined the Forsworn on night ${p.joined}</i>` : ""}</span><em>${p.role === "f" ? "Forsworn" : "Loyal"}</em></li>`).join("")}</ul>
   ${r.awards && r.awards.length ? `<h2 class="sec">The awards</h2><ul class="score awards">${r.awards.map((a) => `<li>${seal(a.id)}<div><b>${esc(a.title)}</b><br><span class="small">${esc(a.name)} ${esc(a.why)}</span></div></li>`).join("")}</ul>` : ""}
   ${dirCard(btn("Play again with the same people", "again", null, "dark"))}${reportLink()}`;
 }
@@ -756,7 +787,7 @@ function tvBody(url) {
     case "vote": return `<div class="eyebrow">the reckoning${V.vote.tie ? " · a tie" : ""}</div><h1>${V.vote.tie ? "Vote again" : "Vote on your phones"}</h1>${V.vote.revote ? `<p class="sub">Between ${esc(andList(V.vote.revote.map((id) => P(id).name)))}</p>` : ""}<p class="tvcount tick" data-fx="v${V.vote.voted}">${V.vote.voted} of ${V.vote.of} voted · ${clock(V.vote.voteEnd)}</p>${V.vote.immune ? `<p class="sub">${N(V.vote.immune)} laid down the Crown, so nobody can vote them out this time.</p>` : ""}${tvPeople(V.vote.revote ? (p) => V.vote.revote.includes(p.id) : null)}`;
     case "reveal": { const r = V.reveal; return `<h1>${esc(r.name)} is exiled</h1><p class="sub tallies" data-fx="votes">${tallies(r, r.cast ? " · settled by the Casting Vote" : "")}</p>${r.secret ? `<p class="sub">In the final, roles stay hidden until the end.</p>` : r.role ? `<div class="verdict ${r.role === "f" ? "f" : "l"}" data-fx="seal">${ART.bigSeal(r.role === "f" ? "t" : "good", r.role === "f" ? "blade" : "candle")}<div>${r.role === "f" ? "Forsworn" : "Loyal"}</div></div>${r.called && r.called.length ? `<p class="sub">Ghosts who called it: ${esc(andList(r.called))}</p>` : ""}${r.words ? lastWords(r.name, r.words) : ""}` : `<div class="verdict wait">${ART.bigSeal("steel", "scales")}<div>They were…</div></div>`}`; }
     case "night": return `<div class="eyebrow">the night</div><h1>Heads down</h1><p class="sub">Everyone, tap a name on your phone. The Forsworn are secretly choosing who to poison.</p>`;
-    case "dawn": { const d = V.dawn; return d.revealed ? `<div class="eyebrow">dawn</div><h1 class="slow" data-fx="dawn">${d.victims.length ? andList(d.victims.map(nb)) + (d.victims.length > 1 ? " were" : " was") + " poisoned" : "Nobody was poisoned"}</h1>${d.lastEnd ? `<p class="sub">Last words: ${clock(d.lastEnd)}</p>` : d.saved ? `<p class="sub">Sanctuary saved the one they chose.</p>` : ""}${epitaphs(d) || tvPeople()}` : `<div class="eyebrow">dawn</div><h1>Heads up</h1><p class="sub">It’s morning. Who made it through the night?</p>`; }
+    case "dawn": { const d = V.dawn; return d.revealed ? `<div class="eyebrow">dawn</div><h1 class="slow" data-fx="dawn">${d.victims.length ? andList(d.victims.map(nb)) + (d.victims.length > 1 ? " were" : " was") + " poisoned" : "Nobody was poisoned"}</h1>${d.lastEnd ? `<p class="sub">Last words: ${clock(d.lastEnd)}</p>` : d.unsure ? `<p class="sub">Nobody was poisoned last night.</p>` : d.saved ? `<p class="sub">Sanctuary saved the one they chose.</p>` : ""}${epitaphs(d) || tvPeople()}` : `<div class="eyebrow">dawn</div><h1>Heads up</h1><p class="sub">It’s morning. Who made it through the night?</p>`; }
     case "trust": return `<h1${V.trust.result ? ` class="slow" data-fx="trust"` : ""}>${V.trust.result ? (V.trust.result === "trust" ? "The table trusts" : "Doubt") : "Do you trust everyone left?"}</h1><p class="sub">${V.trust.result ? (V.trust.result === "trust" ? "Now every role will be shown." : "Someone doubted, so there’s another vote.") : "Choose Trust if every Forsworn is gone, or Doubt if not."}</p><p class="tvcount tick" data-fx="t${V.trust.voted}">${V.trust.result ? "" : V.trust.voted + " of " + V.trust.of + " chosen" + (V.trust.end ? " · " + clock(V.trust.end) : "")}</p>`;
     case "unmask": { const keep = V.players; V.players = V.unmask.order.map(P); const h = `<div class="eyebrow">the unmasking</div><h1>Who were they?</h1>${tvPeople(null, true)}`; V.players = keep; return h; }
     case "honour": return `<div class="eyebrow">the last betrayal</div><h1>Honour or betray?</h1><p class="sub">The Forsworn left choose in secret: share the prize, or take it all.</p><p class="tvcount tick" data-fx="h${V.honour.made}">${V.honour.made} of ${V.honour.of} chosen${V.honour.end ? " · " + clock(V.honour.end) : ""}</p>`;
@@ -853,6 +884,8 @@ document.addEventListener("click", async (e) => {
   if (a === "reclaim") return doJoin(true);
   if (a === "peek") { peek = true; return draw(); }
   if (a === "myrole0" || a === "myrole1" || a === "myrole2") { myrole = +a.slice(-1); return draw(); }
+  if (a === "offer1" || a === "offer0") { offerOpen = a === "offer1" ? "o" + V.round : ""; return draw(); }
+  if (a === "offer" && !confirm(v === "accept" ? "Join the Forsworn? You can’t change your mind." : "Refuse the Forsworn? You can’t change your mind.")) return;
   if (a === "chatf") { const x = document.getElementById(v); if (!x || !x.value.trim()) return; const val = x.value.trim(); x.value = ""; return send({ a: "chat", v: val }); }
   if (a === "tools") { tools = tools ? 0 : 1; peekList = null; return draw(); }
   if (a === "unpeek") { peekList = null; tools = 0; return draw(); }

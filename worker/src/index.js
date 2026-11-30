@@ -361,6 +361,8 @@ export class GameState {
     // player asleep, Snap between symbols)
     const mtag = (v, p) => fingerprint(JSON.stringify({ ...v, now: 0, ver: 0 }) + JSON.stringify(room) + JSON.stringify(p));
 
+    // an app game saved before recruiting had a switch: it stays off (the app's phones can't show it)
+    if (s && meta.tier && s.opts && s.opts.recruit === undefined) s.opts.recruit = false;
     if (path === "/api/m/create" && req.method === "POST") return queued(this.locks, "create", async () => {
         s = this.mstate || (this.mstate = (await this.storage.get("modern")) ?? null); // one set-up at a time, each on the game as the last left it
         if (expired) return json({ error: "This Table has closed.", room }, 423);
@@ -369,7 +371,9 @@ export class GameState {
         if (!String(body.name || "").replace(/\s+/g, " ").trim()) return json({ error: "Type your name." }, 400);
         if (await this.storage.get("state")) return json({ error: "This Table is already playing Classic." }, 409);
         if (!s) {
-          s = M.newGame(now, Math.random, meta.tier ? { content: T.tierView(meta.tier).content } : {}); // an app game's tier (tiers.js) decides its Trials
+          // an app game's tier (tiers.js) decides its Trials; recruiting (the Whisper) is off in the app's games until the
+          // app shows it: an app that does sends recruit: true here, or {a: "opts", opts: {recruit: true}} in the lobby
+          s = M.newGame(now, Math.random, meta.tier ? { content: T.tierView(meta.tier).content, recruit: body.recruit === true } : {});
           // testing rooms (the master code) may fix the order of the Trials, so a test can play a known one
           if (meta.pass === "MASTER" && Array.isArray(body.plan)) s.plan = body.plan.filter((k) => M.TRIALS[k]).slice(0, 20);
           // and play a test game against bots, with every clock at ten seconds

@@ -36,4 +36,21 @@ snap("unmask", L[1]);
 for (let i = 0; i < 12 && s.phase === "unmask"; i++) t(3500);
 snap("end", L[1]);
 if (s.phase !== "end") throw new Error("the evening didn't end: " + s.phase);
+// a Whisper (recruiting, a twist): sixteen, three Forsworn, one exiled in round one; the chosen player's phone and another's
+{
+  const w = newGame(now, rnd, { courses: false, twists: true }), wi = [];
+  for (let i = 0; i < 16; i++) wi.push(join(w, "P" + (i + 1), now, rnd).id);
+  const b = (pid, x) => { const r = act(w, pid, x, now, ctx); if (r && r.error) throw new Error(JSON.stringify(x) + ": " + r.error); };
+  const u = (ms) => { now += ms || 0; tick(w, now, ctx); };
+  b(wi[0], { a: "start" }); b(wi[0], { a: "tool", v: "deal" }); b(wi[0], { a: "tool", v: "begin" }); u();
+  const WF = () => w.players.filter((p) => p.alive && p.role === "f"), WL = () => w.players.filter((p) => p.alive && p.role !== "f");
+  const out1 = WF()[0].id;
+  w.steps = [{ k: "reckon" }]; w.stepAt = 0; b(wi[0], { a: "next" }); b(wi[0], { a: "tool", v: "voteNow" });
+  w.players.filter((p) => p.alive).forEach((p) => b(p.id, { a: "ballot", v: p.id === out1 ? WL()[0].id : out1 })); u(); u(6000); b(wi[0], { a: "cont" });
+  if (!w.night || w.night.mode !== "convert") throw new Error("no Whisper");
+  const [chosen, other] = WL();
+  WF().forEach((f) => b(f.id, { a: "pick", v: chosen.id })); u(1000);
+  const wsnap = (key, pid) => (out[key] = { code: "K7Q2XM", site: "thebetrayal.co.uk", host: viewFor(w, pid, now), tv: viewFor(w, null, now) });
+  wsnap("offer-chosen", chosen.id); wsnap("offer-other", other.id); wsnap("offer-forsworn", WF()[0].id);
+}
 process.stdout.write(JSON.stringify(out));
