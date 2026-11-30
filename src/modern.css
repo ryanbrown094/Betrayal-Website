@@ -2,7 +2,7 @@
 :root {
   --soot: #09070a; --peat: #130d14; --walnut: #251428; --walnut2: #341b37;
   --tallow: #e8d0c8; --tallow2: #afa198; --mist: #877e78;
-  --brass: #ae6249; --brass2: #e6a58c; --brass3: #582c5f;
+  --brass: #b4674d; --brass2: #e6a58c; --brass3: #582c5f;
   --ox: #7a1439; --blood: #c22961; --blood2: #ea5a8f; --steel: #8fa3b8; --verd: #5fa88f; --verd2: #2e6b57;
   --disp: "Grenze Gotisch", "Cinzel", "Times New Roman", serif;
   --book: "Book Figures", "IM Fell DW Pica", "Cormorant Garamond", Georgia, serif;
@@ -132,7 +132,7 @@ label.l { display: block; font: 600 15px/1.3 var(--ui); color: var(--tallow2); m
 .row { display: flex; gap: 10px; align-items: center } .row > * { flex: 1 }
 .center { text-align: center }
 details.more { margin-top: 10px } details.more summary { cursor: pointer; color: var(--tallow2); font-size: 15px; padding: 12px 0 }
-.card.dir .grid2 + .small { margin-top: 6px }
+.card.dir .grid2 + .small, .card.dir .grid3 + .small { margin-top: 6px }
 .live { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 3px; background: #2a1316; border: 1px solid #6a2733; color: #f3b7c4; font-size: 14px; z-index: 5 }
 .brand { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 18px 0 22px; text-align: center }
 .brand svg { width: 64px; height: 76px; color: var(--brass2) }

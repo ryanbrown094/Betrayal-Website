@@ -75,18 +75,18 @@ const forsworn = (s) => alive(s).filter((p) => p.role === "f");
 // Recruiting (a twist): on some nights there's no poison. The Forsworn choose one of the Loyal, whose phone privately
 // asks them to join. The Whisper (night.mode "convert") may be refused; after a refusal comes one Last Offer
 // ("bargain"): join, or be poisoned at dawn. When it happens (recruitMode), each trigger at most once a game:
-//   early: the Forsworn alive first drop to one below the number dealt (3 → 2, 4 → 3, 5 → 4) early in the game (round ≤
+//   early: the Forsworn alive first drop to one below the number dealt (2 → 1 from `earlyFrom` 2; 3 → 2, 4 → 3, 5 → 4) early in the game (round ≤
 //     `early` of s.total, rounded up: the first half), with at least `ratio` Loyal alive for every Forsworn;
 //   lone: one Forsworn is left, with at least `loneLoyal` Loyal, and at least `loneRounds` rounds still to come before
 //     the final.
 // The recruiting night is the next night. A refused Whisper brings one Last Offer on the next night that can have one.
 // At most `max` recruits a game. answer: the least time the chosen player gets to answer once the Forsworn agree.
 // botYes: how often a bot accepts.
-// Tuned with qa/modern-sim.mjs (December 2026). The owner's first numbers (max 2, ratio 3, loneLoyal 4) offered in
-// 55% to 90% of simulated games and raised the Forsworn's win rate by 6 to 27 points (12 players: 18% → 45%), as a
-// recruit is one more Forsworn the table has never suspected. These keep it to about 5 points at each size (none at 8,
-// where seven players never hold seven Loyal and a lone Forsworn), with an offer in about half the games from 10 up.
-export const RECRUIT = { max: 1, early: 0.5, ratio: 6, loneLoyal: 7, loneRounds: 2, answer: 30000, botYes: 0.5 };
+// The owner's design (max 2, ratio 3, loneLoyal 4, loneRounds 2), with the early trigger from two Forsworn dealt, not
+// three (earlyFrom: at 8 to 10, losing one of two counts too, so a lone Forsworn there may get two Whispers). In
+// qa/modern-sim.mjs (December 2026) the Forsworn then win 25% to 45% at every size from 8 to 24, the owner's target,
+// where they won 8% to 20% without recruiting; from three dealt, 10 players won only 14%.
+export const RECRUIT = { max: 2, earlyFrom: 2, early: 0.5, ratio: 3, loneLoyal: 4, loneRounds: 2, answer: 30000, botYes: 0.5 };
 const OFFERS = { convert: "the Whisper", bargain: "the Last Offer" };
 // how many names the Forsworn choose tonight: one for an offer, otherwise the night's victims
 const picksOf = (n) => (n.mode ? 1 : n.kills);
@@ -108,9 +108,11 @@ export function newGame(now, rnd, opts) {
 }
 
 // a phone joins with its name; the first to join a game made from a booking is the director
-export function join(s, name, now, rnd, bot) {
+// code: the room's code, which isn't a name either (players typed it in the name box, and played a game under it)
+export function join(s, name, now, rnd, bot, code) {
   name = clip(String(name || "").replace(/\s+/g, " ").trim(), NAMEMAX);
   if (!name) return { error: "Type your name." };
+  const bad = notAName(name, code); if (bad) return { error: bad };
   const same = s.players.find((p) => p.name.toLowerCase() === name.toLowerCase());
   if (same) return { error: "Someone here is already called " + same.name + ". Add an initial to your name, so everyone can tell you apart." };
   if (s.phase !== "lobby") return { error: "This game has already started, so new players can’t join. If you were already playing, ask the host to let you back in." };
@@ -122,6 +124,14 @@ export function join(s, name, now, rnd, bot) {
   return { id, tok };
 }
 
+// a name that isn't one: the room's code, a booking code, or what the TV or the host is called. Say why, plainly
+export function notAName(name, code) {
+  const n = String(name || "").trim(), flat = n.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code && flat === String(code).toUpperCase()) return "That’s the Table code, not a name. Type your own name, the one your friends call you.";
+  if (/^(OATH|CNDL)[A-Z0-9]{8}$/.test(flat) || /^(oath|cndl)[\s-]/i.test(n)) return "That looks like a booking code, not a name. Type your own name, the one your friends call you.";
+  if (/^(host|tv|the tv)$/i.test(n.replace(/\s+/g, " "))) return "Type your own name, so everyone knows who you are. " + (/tv/i.test(n) ? "To show the game on a TV, open the TV page instead" + (code ? ". Its address ends in /t/" + String(code).toUpperCase() + "." : ".") : "The host plays under their own name too.");
+  return "";
+}
 const BOTNAMES = ["Agnes", "Barnaby", "Cressida", "Digby", "Elspeth", "Fergus", "Gwendolyn", "Horace", "Isolde", "Jasper", "Kit", "Lavinia", "Mortimer", "Nell", "Oswald", "Perpetua", "Quentin", "Rosalind", "Silas", "Tabitha", "Ulric", "Violet", "Wilfred"];
 export function addBots(s, upto, now, rnd) {
   for (const n of BOTNAMES) { if (s.players.length >= Math.min(MAXP, upto)) break; if (!s.players.some((p) => p.name === n)) join(s, n, now, rnd, true); }
@@ -236,8 +246,8 @@ export function hiloRef(q, a, now, rnd) {
 // answered or its clock runs out (Longest Word, whose word can be changed until time's up, always to its clock), then
 // shows its result for a moment, then the next one starts by itself.
 // December (UTC): the Christmas Quiz, the App Store's in-app event. The Quiz Trial's questions and Most Likely To's
-// prompts come from the Christmas banks
-const december = (now) => new Date(now).getUTCMonth() === 11;
+// prompts come from the Christmas banks, until noon (UTC) on New Year's Day, so a New Year's Eve game keeps them all night
+const december = (now) => { const d = new Date(now); return d.getUTCMonth() === 11 || (d.getUTCMonth() === 0 && d.getUTCDate() === 1 && d.getUTCHours() < 12); };
 const OPEN = { text: 20, number: 25, hilo: 15, vote: 25, word: 45, recall: 45, cell: 20, rps: 15, tempt: 30, truths: 25 };
 function makeItem(s, t, now, rnd) {
   const n = t.i, A = alive(s), used = (s.used = s.used || {});
@@ -460,11 +470,15 @@ function finishTrial(s, now, rnd) {
   const before = s.pot; s.pot = Math.max(0, Math.min(s.opts.potCap, s.pot + t.points)); t.points = s.pot - before;
   say(s, t.title + " done: " + (t.key === "likely" ? (t.tally.length ? "most votes " + names(s, t.tally.filter((x) => x[1] === t.tally[0][1]).map((x) => x[0])) : "nobody voted") + ", just for fun" : (t.winners && t.winners.length ? P(s, t.winners[0]).name + " won" : "no winner") + ", Purse " + (t.points >= 0 ? "+" : "") + t.points), now);
 }
-// thirty seconds of talk a player, but never more than four minutes: at big tables hosts opened the vote early every time
-const TALKMAX = 240000;
+// thirty seconds of talk a player, but never more than four minutes: at big tables hosts opened the vote early every time.
+// The host may choose shorter or longer talk in the lobby (opts.talk); a game without it (or from before it, whose
+// opts.talk was a number) talks the normal length
+const TALKMAX = 240000, TALKS = { short: [20, 180000], long: [45, 360000] };
+const talkOf = (o) => (typeof o.talk === "string" && TALKS[o.talk] ? o.talk : "normal");
 function openReckoning(s, now) {
   s.phase = "talk"; s.trial = null; s.brk = null;
-  const talk = Math.min(TALKMAX, (s.opts.talkEach || 30) * 1000 * alive(s).length);
+  const [each, most] = TALKS[talkOf(s.opts)] || [s.opts.talkEach || 30, TALKMAX];
+  const talk = Math.min(most, each * 1000 * alive(s).length);
   s.vote = { stage: "talk", talkEnd: now + (s.practice ? talk : T(s, talk)), ballots: {}, calls: {}, revote: null, second: !!(s.vote && s.vote.firstDone && s.vote.round === s.round), round: s.round, secret: s.final };
   say(s, "The Reckoning", now);
 }
@@ -508,10 +522,10 @@ function startNight(s, now) {
 // Is tonight a recruiting night? Each trigger is looked at once, at the first night it could apply (the night after the
 // Forsworn's numbers drop), and spent whether or not it fires. Returns "convert", "bargain" or null.
 function recruitMode(s, now) {
-  const rc = s.recruit; if (!rc || !s.opts.twists || s.final) return null;
+  const rc = s.recruit; if (!rc || !s.opts.twists || s.opts.recruit === false || s.final) return null; // (recruit false: an app Table whose app can't show it yet)
   const F = forsworn(s).length, A = alive(s).length, L = A - F, r = s.round;
   if (!F || !L || rc.n >= RECRUIT.max) return null;
-  if (rc.early == null && rc.dealt >= 3 && F === rc.dealt - 1) {
+  if (rc.early == null && rc.dealt >= RECRUIT.earlyFrom && F === rc.dealt - 1) {
     rc.early = r; const ok = r <= Math.ceil(s.total * RECRUIT.early) && L >= RECRUIT.ratio * F; if (ok) rc.due++;
     say(s, "Recruiting: the Forsworn fell to " + F + " in round " + r + (ok ? ", so a Whisper tonight" : ", too late or too few Loyal for a Whisper"), now);
   }
@@ -745,15 +759,15 @@ export function act(s, pid, a, now, ctx) {
   if (s.paused && !["pause", "tool", "words", "chat", "whisper"].includes(a && a.a)) return need(false, "The game is paused. Wait for the host to carry on.");
   switch (a && a.a) {
     // --- the lobby and the oath
-    case "opts": { if (!dir || s.phase !== "lobby") return need(false); const o = a.opts || {}; if (["secret", "public"].includes(o.shield)) s.opts.shield = o.shield; if (typeof o.prize === "string") s.opts.prize = clip(o.prize.trim(), 80) || PRIZE0; if (Array.isArray(o.prizes)) s.opts.prizes = o.prizes.filter((x) => x && x.what).slice(0, 2).map((x) => ({ at: +x.at === 1 ? 1 : 0.5, what: clip(x.what, 80) })); if (typeof o.title === "string") s.opts.title = clip(o.title.trim(), 40) || "The Betrayal"; if (typeof o.twists === "boolean") s.opts.twists = o.twists; if (typeof o.courses === "boolean") s.opts.courses = o.courses; return done(); }
+    case "opts": { if (!dir || s.phase !== "lobby") return need(false); const o = a.opts || {}; if (["secret", "public"].includes(o.shield)) s.opts.shield = o.shield; if (typeof o.prize === "string") s.opts.prize = clip(o.prize.trim(), 80) || PRIZE0; if (Array.isArray(o.prizes)) s.opts.prizes = o.prizes.filter((x) => x && x.what).slice(0, 2).map((x) => ({ at: +x.at === 1 ? 1 : 0.5, what: clip(x.what, 80) })); if (typeof o.title === "string") s.opts.title = clip(o.title.trim(), 40) || "The Betrayal"; if (typeof o.twists === "boolean") s.opts.twists = o.twists; if (typeof o.recruit === "boolean") s.opts.recruit = o.recruit; if (typeof o.courses === "boolean") s.opts.courses = o.courses; if (["short", "normal", "long"].includes(o.talk)) s.opts.talk = o.talk; return done(); }
     case "bots": { if (!dir || !(s.test || s.practice) || s.phase !== "lobby") return need(false); addBots(s, Math.min(s.practice ? 16 : MAXP, Math.max(s.players.length + 1, +v || 8)), now, rnd); return done(); }
     case "start": {
       if (!dir || s.phase !== "lobby") return need(false);
       if (s.players.length < MINP) return { error: "The game needs at least " + MINP + " players, and " + s.players.length + (s.players.length === 1 ? " has" : " have") + " joined so far." };
       s.phase = "oath"; s.started = now; if (!s.plan.length) s.plan = shuffle(Object.keys(TRIALS), rnd); say(s, "The Oath: " + s.players.length + " players", now); return done();
     }
-    case "optin": { if (s.phase !== "oath" || !["yes", "no", "any"].includes(v)) return need(false); me.optIn = v; if (s.players.every((p) => p.left || p.optIn)) deal(s, now, rnd); return done(); }
-    case "ack": { if (s.phase !== "roles") return need(false); me.acked = true; return done(); }
+    case "optin": { if (s.phase !== "oath") return need(false, "The Oath has closed. The roles have been given out."); if (!["yes", "no", "any"].includes(v)) return need(false); me.optIn = v; if (s.players.every((p) => p.left || p.optIn)) deal(s, now, rnd); return done(); }
+    case "ack": { if (s.phase !== "roles") return need(false, "The game has already moved on."); me.acked = true; return done(); }
     // --- the host moves the evening on: the next step of the plan, a short break, and on after each result
     case "next": { if (!dir || s.phase !== "day") return need(false); if (!runStep(s, now, rnd)) { planDay(s); runStep(s, now, rnd); } return done(); }
     case "break": { if (!dir || s.phase !== "day" || v !== "interval") return need(false); startBreak(s, "interval", now); return done(); }
@@ -787,7 +801,7 @@ export function act(s, pid, a, now, ctx) {
         if (pid in G && it.k !== "recall" && it.k !== "word") return need(false, "You’ve already answered.");
         G[pid] = { v: clip(v, it.k === "recall" ? 600 : 80), t: now }; return done();
       }
-      if (!it || it.stage !== "open" || !me.alive) return need(false, "Too late. That question has already closed.");
+      if (!it || it.stage !== "open") return need(false, "Too late. That question has closed."); if (!me.alive) return need(false);
       if (["text", "number", "hilo", "vote", "word", "recall", "cell", "tempt"].includes(it.k)) { if (pid in it.inputs && it.k !== "recall" && it.k !== "word") return need(false, "You’ve already answered."); it.inputs[pid] = { v: clip(v, it.k === "recall" ? 600 : 80), t: now }; return done(); }
       if (it.k === "rps") { if (!it.pairs.flat().includes(pid) || pid in it.inputs || !["rock", "paper", "scissors"].includes(v)) return need(false); it.inputs[pid] = { v, t: now }; return done(); }
       if (it.k === "snap") { if (now < it.start) return need(false); if (it.taps.filter((x) => x.id === pid && now - x.t < 600).length) return null; it.taps.push({ id: pid, t: now }); return done(); }
@@ -800,8 +814,8 @@ export function act(s, pid, a, now, ctx) {
     case "lie": { if (!it || it.k !== "truths" || pid !== it.teller || it.stage !== "prep" || ![1, 2, 3].includes(+v)) return need(false); it.lie = +v; return done(); }
     case "told": { if (!it || it.k !== "truths" || (pid !== it.teller && !dir) || it.stage !== "prep" || !it.lie) return need(false, "Choose which one is the lie first."); it.stage = "open"; it.from = now; it.end = now + T(s, OPEN.truths * 1000); return done(); }
     // --- the Reckoning, the night, the end
-    case "ballot": { if (s.phase !== "vote") return need(false); const tg = P(s, v); if (!tg || !tg.alive || v === pid || v === s.vote.immune || (s.vote.revote && !s.vote.revote.includes(v))) return need(false); if (me.alive) s.vote.ballots[pid] = v; else s.vote.calls[pid] = v; return done(); }
-    case "pick": { if (s.phase !== "night" || !me.alive || me.role !== "f") return need(false); const tg = P(s, v); if (!tg || !tg.alive || tg.role === "f") return need(false); const n = s.night, k = picksOf(n), cur = [].concat(n.picks[pid] || []); if (n.target) return need(false, "Your choice has already gone to " + P(s, n.target).name + "’s phone, so it can’t be changed now."); n.picks[pid] = k > 1 ? (cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat([v]).slice(-k)) : [v]; return done(); }
+    case "ballot": { if (s.phase !== "vote") return need(false, s.phase === "talk" ? "The vote opens when the talking time is over." : "The vote has closed."); const tg = P(s, v); if (!tg || !tg.alive || v === pid || v === s.vote.immune || (s.vote.revote && !s.vote.revote.includes(v))) return need(false); if (me.alive) s.vote.ballots[pid] = v; else s.vote.calls[pid] = v; return done(); }
+    case "pick": { if (s.phase !== "night") return need(false, "The night is over."); if (!me.alive || me.role !== "f") return need(false); const tg = P(s, v); if (!tg || !tg.alive || tg.role === "f") return need(false); const n = s.night, k = picksOf(n), cur = [].concat(n.picks[pid] || []); if (n.target) return need(false, "Your choice has already gone to " + P(s, n.target).name + "’s phone, so it can’t be changed now."); n.picks[pid] = k > 1 ? (cur.includes(v) ? cur.filter((x) => x !== v) : cur.concat([v]).slice(-k)) : [v]; return done(); }
     // the chosen player's answer to the Whisper or the Last Offer
     case "offer": { const n = s.night; if (s.phase !== "night" || !n || !n.mode || n.target !== pid || !me.alive || !["accept", "refuse"].includes(v)) return need(false, "Too late. The night is over."); if (n.answer) return need(false, "You’ve already answered."); offerAnswer(s, me, v, now); return done(); }
     case "whisper": { if (!chatting(s, me) || !WHISPERS[+v]) return need(false); chat(s, pid, WHISPERS[+v], now); return done(); }
@@ -816,9 +830,10 @@ export function act(s, pid, a, now, ctx) {
       if (s.phase === "reveal" && s.reveal && s.reveal.id === pid && !s.reveal.secret && !s.reveal.words) { s.reveal.words = text; say(s, me.name + "’s last words", now); return done(); }
       return need(false);
     }
-    case "sleep": { if (s.phase !== "night" || !me.alive) return need(false); s.night.slept[pid] = true; return done(); }
+    case "sleep": { if (s.phase !== "night") return need(false, "The night is over."); if (!me.alive) return need(false); s.night.slept[pid] = true; return done(); }
     case "crown": {
-      if (!["talk", "vote"].includes(s.phase) || !s.crown || s.crown.used || s.crown.id !== pid || !me.alive || s.vote.immune) return need(false);
+      if (!["talk", "vote"].includes(s.phase)) return need(false, "The vote has closed.");
+      if (!s.crown || s.crown.used || s.crown.id !== pid || !me.alive || s.vote.immune) return need(false);
       s.crown.used = true; s.vote.immune = pid; let undone = 0; for (const [k, tg] of Object.entries(s.vote.ballots)) if (tg === pid) { delete s.vote.ballots[k]; undone++; }
       if (undone) { s.vote.lastCall = false; s.vote.voteEnd = Math.max(s.vote.voteEnd, now + T(s, LASTCALL)); } // (those who voted for them vote again, in time)
       if (s.vote.revote) s.vote.revote = s.vote.revote.filter((id) => id !== pid);
@@ -826,8 +841,8 @@ export function act(s, pid, a, now, ctx) {
       if (s.phase === "vote" && s.vote.revote && s.vote.revote.length <= 1) closeVote(s, now, rnd);
       return done();
     }
-    case "trust": { if (s.phase !== "trust" || !me.alive || s.trust.result || !["trust", "doubt"].includes(v)) return need(false); s.trust.votes[pid] = v; return done(); }
-    case "honour": { if (s.phase !== "honour" || !me.alive || me.role !== "f" || !["honour", "betray"].includes(v)) return need(false); s.honour.choices[pid] = v; return done(); }
+    case "trust": { if (s.phase !== "trust" || s.trust.result) return need(false, "The vote has closed."); if (!me.alive || !["trust", "doubt"].includes(v)) return need(false); s.trust.votes[pid] = v; return done(); }
+    case "honour": { if (s.phase !== "honour") return need(false, "That choice has closed."); if (!me.alive || me.role !== "f" || !["honour", "betray"].includes(v)) return need(false); s.honour.choices[pid] = v; return done(); }
     // one tap on the end screen, how the game was, kept in the log for /admin; once each
     case "rate": {
       if (s.phase !== "end" || ![1, 2, 3, 4, 5].includes(+v)) return need(false);
@@ -845,11 +860,11 @@ function tool(s, pid, a, now, ctx, done, need) {
   switch (a.v) {
     case "skip": if (t && t.stage === "intro") { nextItem(s, now, rnd); return done(); } if (it && ["open", "study", "prep", "blank"].includes(it.stage)) { it.end = now; if (it.k === "truths" && it.stage === "prep") it.lie = it.lie || 1; return done(); } return need(false);
     case "endTrial": if (!t || t.stage === "done") return need(false); endEarly(s, t, it); finishTrial(s, now, rnd); return done();
-    case "voteNow": if (s.phase !== "talk") return need(false); openVote(s, now); return done();
-    case "closeVote": if (s.phase !== "vote") return need(false); closeVote(s, now, rnd); return done();
+    case "voteNow": if (s.phase !== "talk") return need(false, s.phase === "vote" ? "The vote is already open." : "The vote has closed."); openVote(s, now); return done();
+    case "closeVote": if (s.phase !== "vote") return need(false, "The vote has closed."); closeVote(s, now, rnd); return done();
     case "more": { const c = clockNow(s); if (!c) return need(false); c[0][c[1]] = Math.max(c[0][c[1]], now) + 60000; return done(); }
     case "end": if (["lobby", "end"].includes(s.phase)) return need(false); s.paused = null; say(s, "The host ended the game", now); finishGame(s, now, true); return done();
-    case "dawnNow": if (s.phase !== "night") return need(false); resolveNight(s, now, rnd); return done();
+    case "dawnNow": if (s.phase !== "night") return need(false, "The night is over."); resolveNight(s, now, rnd); return done();
     case "deal": if (s.phase !== "oath") return need(false); deal(s, now, rnd); return done();
     case "begin": if (s.phase !== "roles") return need(false); for (const p of s.players) p.acked = true; return done();
     case "skipStep": if (s.phase !== "day" || !s.steps[s.stepAt] || s.steps[s.stepAt].k === "reckon") return need(false); s.stepAt++; return done();
@@ -888,7 +903,7 @@ export function viewFor(s, pid, now) {
     players: s.players.filter((p) => !p.left).map((p) => ({ id: p.id, name: p.name, color: p.color, bot: p.bot || undefined, alive: p.alive || !!p.dying, role: role(p), shield: p.shield && !p.shield.secret && p.shield.round === s.round ? true : false, joined: over && p.turned ? p.turned : undefined, optedIn: s.phase === "oath" ? !!p.optIn : undefined, acked: s.phase === "roles" ? !!p.acked : undefined })),
     paused: s.paused ? s.paused.at : null, brk: s.brk, done: { tempt: !!s.done.tempt, starter: !!s.done.starter, main: !!s.done.main, dessert: !!s.done.dessert }, roundTrials: s.roundTrials || 0,
   };
-  if (s.phase === "lobby") o.opts = { shield: s.opts.shield, twists: s.opts.twists, courses: s.opts.courses, prize: me && s.director === pid ? s.opts.prize : undefined, coins: me && s.director === pid ? s.opts.prize === PRIZE0 : undefined, prizes: me && s.director === pid ? s.opts.prizes : undefined, title: s.opts.title };
+  if (s.phase === "lobby") o.opts = { shield: s.opts.shield, twists: s.opts.twists, recruit: s.opts.recruit !== false, courses: s.opts.courses, talk: talkOf(s.opts), prize: me && s.director === pid ? s.opts.prize : undefined, coins: me && s.director === pid ? s.opts.prize === PRIZE0 : undefined, prizes: me && s.director === pid ? s.opts.prizes : undefined, title: s.opts.title };
   if (s.phase === "day") o.next = stepLabel(s, s.steps[s.stepAt]) || "The Reckoning";
   if (based(s)) o.locked = Object.keys(TRIALS).filter((k) => !BASE_TRIALS.includes(k)).map((k) => TRIALS[k].title); // what a pass would add
   if (s.trial) {

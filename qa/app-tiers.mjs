@@ -134,7 +134,7 @@ check("…counted apart from free games", (await games({ app: true }, "198.51.10
 // --- the app's figures: counts a day, and the weekly host conversion
 const six = async (pass, ip) => {
   const [, g] = await games({ app: true, ...(pass ? { pass } : {}) }, ip);
-  const [, c] = await create(g.room, "Host", pass);
+  const [, c] = await create(g.room, "Hana", pass);
   for (const n of ["Bo", "Cy", "Di", "Ed", "Flo"]) await joinAs(g.room, n);
   await playRound(g.room); await poll(g.room, c.tok); await poll(g.room, c.tok);
   return g.room;
@@ -250,6 +250,24 @@ check("the figures need the admin's token", (await W("/api/admin/app-stats"))?.s
   const [, errsJ] = await W("/api/admin/errors", null, { Authorization: "Bearer adm" }).then(J);
   const mine = (errsJ.errors || []).filter((e) => e.room === g.room);
   check("…and the app's errors and crashes reach the error log with the room's code", mine.some((e) => e.src === "app" && e.device === "bbbb2222") && mine.some((e) => e.src === "app crash"), mine);
+}
+
+// --- recruiting (the Whisper) is off in the app's games until the app shows it: on at create with recruit: true, or by
+// the host's lobby option; the website's games have it; an app game saved before the switch stays off
+{
+  const act = (room, tok, b) => W("/api/g/" + room + "/m/act", b, { "X-Tok": tok }).then(J);
+  check("recruiting: a website game has it", wpoll.view.opts.recruit === true, wpoll.view.opts);
+  const [, a1] = await games({ app: true }, "192.0.2.77"); const [, c1] = await create(a1.room, "Ann");
+  const [, p1] = await poll(a1.room, c1.tok);
+  check("…an app game doesn't", p1.view.opts.recruit === false, p1.view.opts);
+  await act(a1.room, c1.tok, { a: "opts", opts: { recruit: true } }); const [, p1b] = await poll(a1.room, c1.tok);
+  check("…until its host's app turns it on in the lobby", p1b.view.opts.recruit === true, p1b.view.opts);
+  const [, a2] = await games({ app: true }, "192.0.2.78"); const [, c2] = await W("/api/g/" + a2.room + "/m/create", { name: "Bo", recruit: true }).then(J);
+  const [, p2] = await poll(a2.room, c2.tok);
+  check("…or asks for it when it sets the game up", p2.view.opts.recruit === true, p2.view.opts);
+  const r = roomDO("room:" + a2.room), st = await r.st.get("modern"); delete st.opts.recruit; await r.st.put("modern", st); r.DO.mstate = null;
+  const [, p3] = await poll(a2.room, c2.tok);
+  check("…an app game saved before the switch plays on, with it off", p3.view && p3.view.opts.recruit === false, p3.view && p3.view.opts);
 }
 
 console.log(ok ? "\nall passed" : "\nFAILED");
