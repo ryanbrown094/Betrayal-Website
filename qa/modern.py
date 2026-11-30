@@ -167,7 +167,7 @@ with sync_playwright() as p:
     # the night
     check("night: the Forsworn choose on their phones", until(lambda: "Choose who is poisoned tonight" in phones[F[0]].inner_text("#app")))
     check("…the host has no dawn button (it's in Tools)", host.locator("[data-a=dawnNow]").count() == 0)
-    phones[F[0]].click("details.whisp summary"); tv.wait_for_timeout(1500); tvpoll["samever"] = 0; phones[F[0]].click("[data-a=whisper]:has-text('Vote with me tomorrow')")
+    (phones[F[0]].locator("details.whisp[open]").count() or phones[F[0]].click("details.whisp summary")); tv.wait_for_timeout(1500); tvpoll["samever"] = 0; phones[F[0]].click("[data-a=whisper]:has-text('Vote with me tomorrow')")
     check("…and whisper to each other, which nobody else sees", until(lambda: "Vote with me tomorrow" in phones[F[1]].inner_text("#app")) and "Vote with me" not in phones[L[0]].inner_text("#app") and "Vote with me" not in tv.inner_text("#tvapp"))
     check("…the TV's polls say what it has, and a move it can't see (the whisper) is answered 'nothing new', not its whole screen again", until(lambda: tvpoll["samever"] > 0, 5) and tvpoll["t"] > 0, tvpoll)
     vi = L[0]; victim = NAMES[vi]
@@ -180,6 +180,17 @@ with sync_playwright() as p:
     host.click("[data-a=cont]")
     nxt = lambda: (re.search(r"Next: (.*)", host.inner_text("#app")) or [None, ""])[1]
     check("round two opens with a Trial, no meal break", until(lambda: "Next:" in host.inner_text("#app")) and "The Starter" not in host.inner_text("#app") and "The Reckoning" not in nxt())
+
+    # the Forsworn's chat stays open while paused, behind the same Your role button every phone's pause has
+    host.click("[data-a=pause]"); until(lambda: all("The game is paused" in q.inner_text("#app") for q in phones[1:]))
+    check("Pause: every phone has Your role", all(q.locator(".pausebox [data-a=myrole1]").count() == 1 for q in phones))
+    f0, f1 = phones[F[0]], phones[F[1]]
+    for q in (f0, f1): q.click(".pausebox [data-a=myrole1]"); q.click(".veil")
+    f0.fill("#chatin", "paused but plotting"); f0.click("[data-a=chatf]")
+    check("…a Forsworn chats while paused", until(lambda: "paused but plotting" in f1.inner_text("#app"), 10))
+    for q in (f0, f1): q.click("[data-a=myrole0]")
+    check("…and hiding the role goes back to the pause", until(lambda: "The game is paused" in f0.inner_text("#app")))
+    host.click("[data-a=pause][data-v=off]"); until(lambda: "The game is paused" not in phones[1].inner_text("#app"))
 
     # the tools: skip a step, someone leaves, the roles behind three confirmations
     host.click("[data-a=tools]"); until(lambda: host.locator("[data-a=tool][data-v=skipStep]").count())

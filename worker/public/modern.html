@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="build" content="20261125233456">
+<meta name="build" content="20261130000142">
 <meta name="theme-color" content="#09070a">
 <meta name="robots" content="noindex">
 <title>The Betrayal</title>
@@ -1186,7 +1186,7 @@ function rejoinCard() {
   return rejoin.map((r) => `<div class="card hot"><p><b>${esc(r.name)}</b> is asking to come back in on a new phone. Only let them in if it’s really them.</p><div class="row">${btn("Let them in", "letin", r.id, "sm")}${btn("Keep them out", "keepout", r.id, "ghost sm")}</div></div>`).join("");
 }
 // the host stopped the clocks: everything waits, and nothing can be answered, until they carry on
-const pauseBox = (me) => (!V.paused ? "" : `<div class="pausebox" role="dialog" aria-label="Paused"><div><h1>The game is paused</h1><p class="sub">${me && me.director ? "Every clock has stopped, and nobody can answer until you carry on. Tap Carry on when everyone is ready." : "Every clock has stopped, so nobody runs out of time. " + esc(V.director ? V.director.name : "The host") + " will start the game again soon."}</p>${me && me.director && screen !== "replay" ? btn("Carry on", "pause", "off", "big") + `<div style="height:10px"></div>` + btn("Host tools", "tools", null, "ghost sm") : ""}</div></div>`);
+const pauseBox = (me) => (!V.paused ? "" : `<div class="pausebox" role="dialog" aria-label="Paused"><div><h1>The game is paused</h1><p class="sub">${me && me.director ? "Every clock has stopped, and nobody can answer until you carry on. Tap Carry on when everyone is ready." : "Every clock has stopped, so nobody runs out of time. " + esc(V.director ? V.director.name : "The host") + " will start the game again soon."}</p>${me && me.director && screen !== "replay" ? btn("Carry on", "pause", "off", "big") + `<div style="height:10px"></div>` + btn("Host tools", "tools", null, "ghost sm") : ""}${me && !["lobby", "oath", "roles", "end"].includes(V.phase) ? `<div style="height:10px"></div>` + btn("Your role", "myrole1", null, "ghost sm") : ""}</div></div>`); // the same on every phone: a Forsworn's chat is behind it, as at any other time
 const dirCard = (inner) => (V.me.director ? `<div class="card dir">${inner}</div>` : "");
 const LINES = ["Watch who talks the most.", "Someone here swore the Oath and didn’t mean it.", "A quiet player is a careful player.", "Nobody here is as calm as they look.", "Who looked away just then?"];
 const waitHost = () => (V.me.director ? "" : `<div class="waiting">${ART.crest()}<p>Waiting for ${esc(V.director ? V.director.name : "the host")}</p><em>${LINES[(V.round + V.phase.length) % LINES.length]}</em></div>`);
