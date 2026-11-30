@@ -99,7 +99,7 @@ export function join(s, name, now, rnd, bot) {
   if (s.players.length >= MAXP) return { error: "This Table is full. It already has " + MAXP + " players, the most a game can have." };
   const id = "p" + (s.players.length + 1) + Math.floor(rnd() * 1e6).toString(36), tok = newTok();
   s.players.push({ id, tok, name, color: COLORS[s.players.length % COLORS.length], role: null, alive: true, left: false, optIn: null, acked: false, shield: null, joined: now, ...(bot ? { bot: true } : {}) });
-  if (!s.director) s.director = id;
+  if (!s.director) { s.director = id; s.booker = id; } // the booker: the booking code brings back this seat, whoever hosts now
   say(s, name + " joined", now);
   return { id, tok };
 }
@@ -746,7 +746,7 @@ export function act(s, pid, a, now, ctx) {
       const r = (s.ratings = s.ratings || {}); if (r[pid]) return need(false, "You’ve already rated it. Thank you.");
       r[pid] = +v; say(s, me.name + " rated the game " + +v + " out of 5", now); return done();
     }
-    case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
+    case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
   }
   return need(false);
 }

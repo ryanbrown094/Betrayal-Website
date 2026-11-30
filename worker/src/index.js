@@ -334,8 +334,11 @@ export class GameState {
     const hostQuiet = (ms = 30000) => { const d = s && s.players.find((p) => p.id === s.director); return !!d && !(d.seen && now - d.seen < ms); };
     const mayLetIn = (r) => !!me && !me.left && (s.director === me.id || (r.pid === s.director && r.pid !== me.id && hostQuiet()));
     // and once it has been quiet for two minutes (and the room has been awake that long, so it would have heard from it),
-    // anyone still at the table may take over as host: the host may have no phone to come back on
-    const hostGone = () => hostQuiet(120000) && now - this.awake > 120000;
+    // anyone still at the table may take over as host: the host may have no phone to come back on. Only while the table
+    // is playing, though: not while paused, and only with three others' phones heard from in the last minute, so a
+    // game left waiting overnight doesn't offer it to whoever opens it first (the host's phone is quiet then too)
+    const others = () => s.players.filter((p) => !p.left && !p.bot && p.id !== s.director && p.seen && now - p.seen < 60000).length;
+    const hostGone = () => !s.paused && hostQuiet(120000) && now - this.awake > 120000 && others() >= 3;
     // and the host is told whose phone has been quiet a minute (a closed tab, a flat battery), since the room woke: once
     // the game is going, every vote, night and question would wait on it to its clock
     const away = () => (me && s && s.director === me.id ? s.players.filter((p) => !p.left && !p.bot && p.id !== me.id && now - Math.max(p.seen || p.joined || 0, this.awake) > 60000).map((p) => p.id) : []);
@@ -371,10 +374,11 @@ export class GameState {
         }
         // the host on another phone or browser (the Google app's, then Safari's): the booking code proves it's them, and they
         // carry on as host once the old phone has gone quiet (as a player may by name; else two phones would be the host)
-        const d = s.director && booked ? s.players.find((p) => p.id === s.director && !p.left) : null;
+        // the booker's own seat (s.booker), not whoever hosts now: the host role may have been handed on or taken over
+        const d = s.director && booked ? s.players.find((p) => p.id === (s.booker || s.director) && !p.left) : null;
         if (d) {
           if (now - (d.seen || d.joined || 0) > 20000 && now - this.awake > 20000) {
-            d.tok = M.newTok(); d.seen = now; s.log = [{ t: now, m: d.name + " (the host) came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+            d.tok = M.newTok(); d.seen = now; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
             s.ver++; await save(); return json({ tok: d.tok, view: viewOf(s, d, now), room, back: true });
           }
           return json({ error: "Your game is still open on another phone or browser. Close it there, and this phone takes over as host within half a minute.", mode: "modern", busy: true }, 409);
@@ -447,7 +451,7 @@ export class GameState {
       }
       if (body.a === "takeover") {
         if (me.left || s.director === me.id) return view();
-        if (!hostGone()) return json({ error: "The host’s phone is still connected.", view: viewOf(s, me, now), ...pending() }, 409);
+        if (!hostGone()) return json({ error: s.paused ? "The game is paused, so nobody can take over as host. The host can come back on a new phone, and anyone at the table can let them in." : "The host’s phone is still connected.", view: viewOf(s, me, now), ...pending() }, 409);
         const was = (s.players.find((p) => p.id === s.director) || {}).name || "the host";
         s.director = me.id; s.log = [{ t: now, m: me.name + " took over as host from " + was }, ...(s.log || [])].slice(0, 300);
         s.ver++; await save(); return view();
@@ -1221,8 +1225,8 @@ export class Registry {
       const practice = b.practice === true, key = (practice ? "p:" : "") + ip, t = Date.now(), rec = (this.frees.get(key) || []).filter((x) => t - x < 86400000);
       if (rec.length >= 20) return json({ error: practice ? "That’s all the practice games for today. Try again tomorrow." : "That’s a lot of free games from here today. Try again tomorrow, or use a pass." }, 429);
       rec.push(t); this.frees.set(key, rec); if (this.frees.size > 5000) this.frees.clear(); await this.keepLimits();
-      const expires = t + hours(env) * 3600000;
-      return json({ room: await this.room(env, expires, null, "free", practice), expires, tier: "free", ...(practice ? { practice: true } : {}) });
+      const expires = t + hours(env) * 3600000; // (a free game, too, waits for its start; a practice game starts at once)
+      return json({ room: await this.room(env, practice ? expires : t + lobbyMs(env), null, "free", practice, practice ? null : hours(env)), expires, tier: "free", ...(practice ? { practice: true } : {}) });
     }
     // the host of a free game in the app uses a pass on it (GameState's /api/m/upgrade): the game takes the pass's tier
     if (url.pathname === "/attach") {
@@ -1298,7 +1302,10 @@ export class Registry {
           const live = v.room && Date.now() < v.expires;
           if (live && !b.fresh) return json({ room: v.room, expires: v.expires, again: true, ...extra });
           if (live) await env.GAME.get(env.GAME.idFromName("room:" + v.room)).fetch("https://game/_close", { method: "POST", body: "{}" });
-          const web = v.pool !== "app", expires = Date.now() + (web ? lobbyMs(env) : hours(env) * 3600000), room = await this.room(env, expires, passKey(b.pass), web ? null : tier, false, web ? hours(env) : null);
+          // every Table waits for its game and closes PASS_HOURS after its host starts it (an app Table did close 48 hours
+          // after it was made, so one set up the day before a party could close before it); the pass's own record keeps
+          // an app pass's 48 hours, which decide when it hands back the same Table
+          const web = v.pool !== "app", expires = Date.now() + (web ? lobbyMs(env) : hours(env) * 3600000), room = await this.room(env, Date.now() + lobbyMs(env), passKey(b.pass), web ? null : tier, false, hours(env));
           await this.storage.put(k, { ...v, room, expires, redeemed: Date.now(), games: (v.games || 0) + 1, ...(v.kind === "night" ? { rooms: [...(v.rooms || []), room] } : {}) });
           return json({ room, expires, ...extra });
         }

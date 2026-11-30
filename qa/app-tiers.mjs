@@ -210,7 +210,10 @@ check("the figures need the admin's token", (await W("/api/admin/app-stats"))?.s
   const toks = { Ann: h.tok };
   for (const n of ["Bob", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"]) toks[n] = (await joinAs(g.room, n))[1].tok;
   const act = (who, body) => W("/api/g/" + g.room + "/m/act", body, { "X-Tok": toks[who] }).then(J);
+  const [, w0] = await poll(g.room, toks.Bob);
   await act("Ann", { a: "start" });
+  await poll(g.room, toks.Bob); const [, w1] = await poll(g.room, toks.Bob); // (the reply after Start records it)
+  check("an app Table waits for its game, and its 48 hours start when the host starts it (not when it was made)", w0.room && w0.room.waiting === true && w1.room && !w1.room.waiting && Math.abs(w1.room.expires - (Date.now() + 48 * 3600e3)) < 120000, [w0.room, w1.room]);
   const [, early] = await poll(g.room, toks.Bob);
   const [earlyS, earlyJ] = await act("Bob", { a: "takeover" });
   check("while the host's phone is about, nobody is offered the host's place, nor can take it", !early.hostGone && earlyS === 409 && /still connected/.test(earlyJ.error), [early.hostGone, earlyS, earlyJ.error]);
@@ -219,8 +222,11 @@ check("the figures need the admin's token", (await W("/api/admin/app-stats"))?.s
   const [, woke] = await poll(g.room, toks.Bob);
   check("…a room just woken doesn't offer it either (it hasn't been up long enough to hear from the host)", !woke.hostGone, woke.hostGone);
   skew += 121000;
+  const [, alone] = await poll(g.room, toks.Bob);
+  check("…two quiet minutes later, one player back on their own isn't offered it (a game left waiting overnight)", !alone.hostGone, alone.hostGone);
+  for (const n of Object.keys(toks).filter((n) => n !== "Ann" && n !== "Bob")) await poll(g.room, toks[n]);
   const [, gone] = await poll(g.room, toks.Bob);
-  check("…two quiet minutes later, everyone else is offered it", gone.hostGone === true, gone.hostGone);
+  check("…but with the table there, everyone else is offered it", gone.hostGone === true, gone.hostGone);
   const [toS, toJ] = await act("Bob", { a: "takeover" });
   const [, cy] = await poll(g.room, toks.Cy);
   const [cyS] = await act("Cy", { a: "takeover" });
