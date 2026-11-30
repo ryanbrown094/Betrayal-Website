@@ -202,11 +202,12 @@ export class GameState {
       return new Response(await gunzip(gz), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
     if (path === "/_admin/events") {
-      const rows = []; for (const [, v] of await this.storage.list({ prefix: "ev:" })) for (const e of v.list || []) rows.push({ ...e, device: v.device, host: v.host, build: v.build, ...(v.app ? { app: true, role: v.role } : {}) });
+      const rows = []; for (const [, v] of await this.storage.list({ prefix: "ev:" })) for (const e of v.list || []) rows.push({ ...e, device: v.device, host: v.host, build: v.build, ...(v.app ? { app: true } : {}), ...(v.role ? { role: v.role } : {}) });
       return json({ events: rows });
     }
     const expired = Date.now() > meta.expires;
-    const room = { code: meta.room, expires: meta.expires, expired, ...(meta.startHours ? { waiting: true, hours: meta.startHours } : {}), ...(meta.tier ? { tier: T.tierView(meta.tier, this.env) } : {}) };
+    // mail: a website booking, whose booker gets an email a day into the game with a link to add 24 hours (§6.4e)
+    const room = { code: meta.room, expires: meta.expires, expired, ...(meta.startHours ? { waiting: true, hours: meta.startHours } : {}), ...(meta.pass && meta.pass !== "MASTER" && !meta.tier && !meta.practice ? { mail: true } : {}), ...(meta.tier ? { tier: T.tierView(meta.tier, this.env) } : {}) };
     // what a player's browser or phone saw: taps, screens, sync trouble, errors (the app adds ads, offers, purchases and
     // crashes, and says it's the app and whether it's the host's phone, a player's or a TV). Anyone in the room may send
     // (the TV has no PIN); each batch is small and a room keeps EVMAX batches at most.
@@ -215,7 +216,7 @@ export class GameState {
       let b; try { b = JSON.parse(raw); } catch { return text("Bad JSON", 400); }
       const n = ((await this.storage.get("evN")) || 0) + 1; if (n > EVMAX) return json({ ok: true, full: true });
       const list = (Array.isArray(b.events) ? b.events : []).slice(0, 300).map((e) => ({ t: +e.t || Date.now(), k: clip(e.k, 12), m: clip(e.m, 400), ...(e.stack ? { stack: clip(e.stack, 1500) } : {}), ...(e.src ? { src: clip(e.src, 200) } : {}) }));
-      const who = { device: clip(b.device, 16), host: !!b.host, build: clip(b.build, 20), ua: clip(req.headers.get("User-Agent"), 200), ...(b.app ? { app: true, role: clip(b.role, 8) } : {}) };
+      const who = { device: clip(b.device, 16), host: !!b.host, build: clip(b.build, 20), ua: clip(req.headers.get("User-Agent"), 200), ...(b.app ? { app: true } : {}), ...(b.app || b.role ? { role: clip(b.role, 8) } : {}) }; // (Modern's page says its role too: host, player or tv)
       await this.storage.put({ evN: n, ["ev:" + pad(n)]: { at: Date.now(), ...who, list } });
       // the app logs what a player was told (a name to type, an answer first) as an error: a prompt it showed is kept in the
       // room's trail, not the master log (no stack, and something this room was told lately, or a "Type…" prompt)
@@ -325,6 +326,10 @@ export class GameState {
       }
     };
     const tok = req.headers.get("X-Tok") || "", me = s && tok ? s.players.find((p) => p.tok === tok) : null;
+    // a phone whose token no longer finds a player has lost its place: given to another phone (its old token is kept in
+    // s.moved, the newest 50), or taken off the lobby's list. Said with every reply to it, so it never waits for ever
+    const moved = (p) => { if (p.tok) s.moved = [p.tok, ...(s.moved || [])].slice(0, 50); };
+    const lost = () => (s && tok && !me ? { lost: true, ...((s.moved || []).includes(tok) ? { moved: true } : {}) } : {});
     if (me) me.seen = now; // (in memory: a phone still polling can't be taken over by a rejoin)
     if (+(req.headers.get("Content-Length") || 0) > 65536) return json({ error: "Too large" }, 413);
     const body = req.method === "POST" ? (await req.json().catch(() => null)) || {} : {};
@@ -379,19 +384,20 @@ export class GameState {
         const d = s.director && booked ? s.players.find((p) => p.id === (s.booker || s.director) && !p.left) : null;
         if (d) {
           if (now - (d.seen || d.joined || 0) > 20000 && now - this.awake > 20000) {
-            d.tok = M.newTok(); d.seen = now; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+            moved(d); d.tok = M.newTok(); d.seen = now; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
             s.ver++; await save(); return json({ tok: d.tok, view: viewOf(s, d, now), room, back: true });
           }
           return json({ error: "Your game is still open on another phone or browser. Close it there, and this phone takes over as host within half a minute.", mode: "modern", busy: true }, 409);
         }
         if (s.director) return json({ error: meta.tier ? "This Table has already been set up. Join it with your name." : "This Table’s Modern game has already been set up. Join it with the room code.", mode: "modern" }, 409); // (an app Table has a tier: the app's words)
-        const j = M.join(s, body.name, now, Math.random); if (j.error) return json(j, 400);
+        const j = M.join(s, body.name, now, Math.random, false, meta.room); if (j.error) return json(j, 400);
         if (s.test || s.practice) M.addBots(s, Math.max(M.MINP, Math.min(s.practice ? 16 : M.MAXP, +body.bots || (s.practice ? 10 : 8))), now, Math.random);
         s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
     });
     if (!s || (!s.director && path !== "/api/m")) return json({ none: true, classic: !!(await this.storage.get("state")), room });
-    // a rules bug must never lock the room: log it and carry on answering
-    try { if (M.tick(s, now, ctx)) await save(); } catch (e) { logErr(this.env, { src: "server", room: meta.room, where: "modern tick", msg: e.message, stack: clip(e.stack, 1500) }); }
+    // a rules bug must never lock the room: log it and carry on answering. Once the Table has closed, the game stands
+    // still where it was: its clocks don't run on (a quiz played itself out on reads) while nobody can answer
+    if (!expired) try { if (M.tick(s, now, ctx)) await save(); } catch (e) { logErr(this.env, { src: "server", room: meta.room, where: "modern tick", msg: e.message, stack: clip(e.stack, 1500) }); }
     if (meta.startHours && s.started) await this.clockStart(meta);
     // an app game that got going (tiers.js): counted once, with its tier and size, for the app's conversion figure
     if (meta.tier && !meta.practice && !meta.counted && s.round >= 1) {
@@ -409,14 +415,14 @@ export class GameState {
         s.rejoin = (s.rejoin || []).filter((x) => x.pid !== p.id).concat([{ id: Math.random().toString(36).slice(2, 10), pid: p.id, t: now }]).slice(-10); s.ver++; await save();
         return json({ req: s.rejoin[s.rejoin.length - 1].id, waiting: true });
       }
-      const j = M.join(s, body.name, now, Math.random);
+      const j = M.join(s, body.name, now, Math.random, false, meta.room);
       if (j.error) {
         // the name is taken: if that player's phone has gone quiet (a closed tab, or the QR code's own browser), this may
         // be the same person in another browser, who carries on as them once they say so (else they'd join twice)
         const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, M.NAMEMAX).toLowerCase(), p = s.players.find((x) => !x.bot && x.name.toLowerCase() === name);
         const quiet = !!p && now - (p.seen || p.joined || 0) > 20000 && now - this.awake > 20000;
         if (quiet && body.reclaim === true) {
-          p.tok = M.newTok(); p.seen = now; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+          moved(p); p.tok = M.newTok(); p.seen = now; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
           s.ver++; await save(); return json({ tok: p.tok, view: viewOf(s, p, now), room });
         }
         return json({ ...j, ...(quiet ? { reclaim: p.name } : {}) }, 400);
@@ -438,14 +444,14 @@ export class GameState {
     }
     if (path === "/api/m/act" && req.method === "POST") {
       if (expired) return json({ error: "This Table has closed.", room }, 423);
-      if (!me) return json({ error: "This phone isn’t in the game.", lost: true }, 403);
+      if (!me) return json({ error: "This phone isn’t in the game.", ...lost(), lost: true }, 403);
       if (body.a === "letin" || body.a === "keepout") {
         const r = (s.rejoin || []).find((x) => x.id === body.v); if (!r) return view();
         if (!mayLetIn(r)) return json({ error: "Only the host can do that." }, 403);
         if (body.a === "letin") {
           const p = s.players.find((x) => x.id === r.pid);
           if (p.seen && now - p.seen < 20000) return json({ error: p.name + "’s phone is still connected, so it can’t be let in on another. Try again once it has gone quiet.", view: viewOf(s, me, now), ...pending() }, 409);
-          p.tok = M.newTok(); r.tok = p.tok; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+          moved(p); p.tok = M.newTok(); r.tok = p.tok; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
         }
         else s.rejoin = s.rejoin.filter((x) => x !== r);
         s.ver++; await save(); return view();
@@ -468,10 +474,10 @@ export class GameState {
     }
     if (path === "/api/m" && req.method === "GET") {
       const it = s.trial && s.trial.item, live = it && it.k === "snap" && it.stage === "open";
-      if (!live && url.searchParams.get("v") === String(s.ver) && url.searchParams.get("me") === (me ? me.id : "")) return json({ same: true, now, ...pending() });
+      if (!live && url.searchParams.get("v") === String(s.ver) && url.searchParams.get("me") === (me ? me.id : "")) return json({ same: true, now, ...pending(), ...lost() });
       const v = viewOf(s, me, now), p = pending(), tag = mtag(v, p);
-      if (tag === url.searchParams.get("t")) return json({ same: true, now, ver: s.ver, ...p });
-      return json({ view: v, room, tag, ...p });
+      if (tag === url.searchParams.get("t")) return json({ same: true, now, ver: s.ver, ...p, ...lost() });
+      return json({ view: v, room, tag, ...p, ...lost() });
     }
     return text("Not found", 404);
   }

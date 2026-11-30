@@ -134,7 +134,7 @@ check("…counted apart from free games", (await games({ app: true }, "198.51.10
 // --- the app's figures: counts a day, and the weekly host conversion
 const six = async (pass, ip) => {
   const [, g] = await games({ app: true, ...(pass ? { pass } : {}) }, ip);
-  const [, c] = await create(g.room, "Host", pass);
+  const [, c] = await create(g.room, "Hana", pass);
   for (const n of ["Bo", "Cy", "Di", "Ed", "Flo"]) await joinAs(g.room, n);
   await playRound(g.room); await poll(g.room, c.tok); await poll(g.room, c.tok);
   return g.room;
