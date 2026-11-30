@@ -1,6 +1,6 @@
 // Modern's rules engine on its own (no server, no browser): whole games played by simulated phones, every Trial,
 // the Oath, ties, nights, Sanctuary, the final, Honour or Betray, and what each phone may see. node qa/modern-engine.mjs
-import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor } from "../worker/src/modern.js";
+import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, notAName } from "../worker/src/modern.js";
 import { QUIZ_E, QUIZ_M, QUIZ_H, LIKELY, ESTIMATE, CHARADES, XMAS_E, XMAS_M, XMAS_H, XMAS_LIKELY } from "../worker/src/content.gen.js";
 let fails = 0; const check = (name, cond, extra) => { console.log((cond ? "PASS " : "FAIL ") + name + (!cond && extra !== undefined ? " — " + JSON.stringify(extra).slice(0, 300) : "")); if (!cond) fails++; };
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -514,6 +514,52 @@ check("every table opens with Most Likely To (8 and 9 players included)", [8, 9,
   const g = begin(10), s = g.s; delete s.opts.talkEach; s.opts.talk = 240; roles(g, [3, 4]); A(g, g.dir, { a: "cont" });
   setStep(g, { k: "reckon" }); A(g, g.dir, { a: "next" });
   check("a game from before: thirty seconds a player, four minutes at most", s.vote.talkEnd - g.now === Math.min(240000, 30000 * alive(s).length));
+}
+{ // the host's talking time (opts.talk, set in the lobby like the other options): short, normal or long
+  const talkFor = (talk, n) => { const g = begin(n, talk ? { talk } : {}), s = g.s; roles(g, [3, 4]); A(g, g.dir, { a: "cont" }); setStep(g, { k: "reckon" }); A(g, g.dir, { a: "next" }); return s.vote.talkEnd - g.now; };
+  check("talking time: short is 20 seconds a player (8 players: 160s), at most 3 minutes (24: 180s)", talkFor("short", 8) === 160000 && talkFor("short", 24) === 180000);
+  check("…normal, and a game without the option, 30 seconds a player, at most 4 minutes", talkFor("normal", 8) === 240000 && talkFor(null, 10) === 240000 && talkFor(null, 7 + 1) === 240000 && talkFor("normal", 24) === 240000);
+  check("…long, 45 seconds a player, at most 6 minutes", talkFor("long", 8) === 360000 && talkFor("long", 24) === 360000 && talkFor("long", 6 + 2) === 360000);
+  const L = setup(8), v0 = viewFor(L.s, L.dir, L.now);
+  check("…the lobby's view says normal until the host chooses", v0.opts.talk === "normal");
+  check("…the host sets it with {a: 'opts', opts: {talk}}", A(L, L.dir, { a: "opts", opts: { talk: "short" } }) === null && L.s.opts.talk === "short" && viewFor(L.s, L.ids[3], L.now).opts.talk === "short");
+  check("…anything else is ignored, and only the host may set it", A(L, L.dir, { a: "opts", opts: { talk: "forever" } }) === null && L.s.opts.talk === "short" && !!A(L, L.ids[1], { a: "opts", opts: { talk: "long" } }).error && L.s.opts.talk === "short");
+  const O = setup(8); O.s.opts.talk = 240; check("…a game from before it (opts.talk a number) reads as normal", viewFor(O.s, O.dir, O.now).opts.talk === "normal");
+}
+{ // a late answer is told what closed, not "That can't be done right now"
+  const g = begin(10), s = g.s; roles(g, [3, 4]); A(g, g.dir, { a: "cont" });
+  setStep(g, { k: "reckon" }); A(g, g.dir, { a: "next" });
+  check("a ballot before the vote opens: the talking isn't over", /talking time/.test((A(g, g.ids[5], { a: "ballot", v: g.ids[6] }) || {}).error));
+  const X = s.players[6]; vote(g, (p) => (p === X ? s.players.find((q) => q !== X && q.alive) : X));
+  const late = A(g, g.ids[5], { a: "ballot", v: g.ids[7] });
+  check("a ballot just after the vote closed: 'The vote has closed.'", s.phase !== "vote" && late && late.error === "The vote has closed.", late);
+  check("…and the host's Close the vote, tapped twice", A(g, g.dir, { a: "tool", v: "closeVote" }).error === "The vote has closed.");
+  run(g, 6000); A(g, g.dir, { a: "cont" });
+  while (s.phase !== "night" && s.phase !== "end") { if (s.phase === "day") { setStep(g, { k: "reckon" }); A(g, g.dir, { a: "next" }); } else if (s.phase === "talk" || s.phase === "vote") { const Y = alive(s).find((p) => p.role !== "f" && p.id !== g.dir); vote(g, (p) => (p === Y ? alive(s).find((q) => q !== Y) : Y)); } else { run(g, 6000); A(g, g.dir, { a: "cont" }); } }
+  if (s.phase === "night") { night(g); const F = s.players.find((p) => p.role === "f" && p.alive), T = alive(s).find((p) => p.role !== "f"); check("a Forsworn's pick after the night: 'The night is over.'", s.phase !== "night" && A(g, F.id, { a: "pick", v: T.id }).error === "The night is over."); }
+  const h = begin(10), hs = h.s; setStep(h, { k: "trial", key: "quiz" }); A(h, h.dir, { a: "next" }); A(h, h.dir, { a: "cont" });
+  const it = hs.trial.item; for (const p of alive(hs)) A(h, p.id, { a: "ans", v: "x" }); run(h, 1000);
+  const r = A(h, h.ids[2], { a: "ans", v: "y" });
+  check("an answer after its question closed: 'Too late. That question has closed.'", it.stage !== "open" && r && r.error === "Too late. That question has closed.", r);
+  const t = begin(8), ts = t.s; ts.phase = "trust"; ts.trust = { votes: {}, end: t.now + 60000, result: "doubt" };
+  check("Trust or Doubt after it closed: 'The vote has closed.'", A(t, t.ids[2], { a: "trust", v: "trust" }).error === "The vote has closed.");
+  check("the Oath after the roles are dealt: it says so", /Oath has closed/.test(A(t, t.ids[2], { a: "optin", v: "yes" }).error));
+}
+{ // names that aren't names: the room's code, a booking code, the host, the TV
+  const s = newGame(1e12, rnd, {}); join(s, "Annie", 1e12, rnd, false, "QW7RTZ");
+  const no = (n) => join(s, n, 1e12, rnd, false, "QW7RTZ").error || "";
+  check("the room's code as a name is refused, in any case and spacing", /Table code/.test(no("QW7RTZ")) && /Table code/.test(no("qw7rtz")) && /Table code/.test(no("QW7 RTZ")));
+  check("…a booking code too", /booking code/.test(no("OATH-K7QM-3XRP")) && /booking code/.test(no("oath k7qm 3xrp")) && /booking code/.test(no("OATH-")) && /booking code/.test(no("CNDLK7QM3XRP")));
+  check("…and host, TV, the TV (any case)", ["host", "HOST", "TV", "tv", "the TV", "The tv"].every((n) => /own name/.test(no(n))) && /\/t\/QW7RTZ/.test(no("TV")));
+  check("…while real names that contain them are fine", ["Hosta", "Tavi", "Theo", "Oathy", "Tom TV"].every((n) => !no(n)) && s.players.length === 6);
+  check("…and a bot or the app's create with no code still joins", !notAName("Agnes") && !notAName("QW7RTZ"));
+}
+{ // the Christmas banks run until noon (UTC) on New Year's Day, so a New Year's Eve game keeps them past midnight
+  const xq = new Set([...XMAS_E, ...XMAS_M, ...XMAS_H].map((q) => q[0]));
+  const firstQ = (at) => { const g = begin(10); g.now = at; setStep(g, { k: "trial", key: "quiz" }); A(g, g.dir, { a: "next" }); A(g, g.dir, { a: "cont" }); return g.s.trial.item.q; };
+  check("New Year's Eve, 23:30 UTC: a Christmas question", xq.has(firstQ(Date.UTC(2026, 11, 31, 23, 30))));
+  check("…New Year's Day at 00:30 and 11:59 UTC: still Christmas questions", xq.has(firstQ(Date.UTC(2027, 0, 1, 0, 30))) && xq.has(firstQ(Date.UTC(2027, 0, 1, 11, 59))));
+  check("…from noon on New Year's Day, and on 2 January, the usual questions", !xq.has(firstQ(Date.UTC(2027, 0, 1, 12, 0))) && !xq.has(firstQ(Date.UTC(2027, 0, 2, 9))));
 }
 { // every Forsworn exiled before the final: nothing says so; the game plays on to its usual final, and the Loyal win
   const g = begin(12), s = g.s; roles(g, [3]); A(g, g.dir, { a: "cont" });
