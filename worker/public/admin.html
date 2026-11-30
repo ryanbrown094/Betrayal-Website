@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="build" content="20261130101559">
+<meta name="build" content="20261130113504">
 <title>Admin · The Betrayal</title>
 <meta name="theme-color" content="#09070a">
 <meta name="description" content="Admin.">
@@ -669,7 +669,7 @@ async function openRoom(code, at) {
   for (const e of evs) {
     const d = devs.get(e.device) || { id: e.device, app: !!e.app, role: "", first: e.t, last: e.t, n: 0, errs: 0, ads: 0, from: "", player: "" };
     d.first = Math.min(d.first, e.t); d.last = Math.max(d.last, e.t); d.n++;
-    if (e.app && e.role) d.role = e.role; else if (!e.app) d.role = e.host ? "phone" : "TV";
+    if (e.role) d.role = e.role; else if (!e.app) d.role = e.host ? "phone" : "TV"; // (Modern's page says host, player or tv; Classic's, whether it's the Keeper's phone)
     if (e.k === "error" || e.k === "crash") d.errs++;
     if (e.k === "ad" && /^ad_shown/.test(e.m)) d.ads++;
     if (e.k === "open" && !d.from) d.from = e.m;
