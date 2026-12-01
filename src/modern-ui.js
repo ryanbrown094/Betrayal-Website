@@ -823,7 +823,10 @@ function end(me) {
   ${dirCard(btn("Play again with the same people", "again", null, "dark"))}${reportLink()}`;
 }
 // one tap: how the game was (kept in the game's log, for /admin)
-const rateCard = (me) => (me.rated ? `<p class="small center">Thanks for rating it ${me.rated} out of 5.</p>` : `<div class="card hot rate"><h2>How was the game?</h2><p class="sub">Tap a number from 1 to 5. It helps us make the game better.</p><div class="grid5" role="group" aria-label="Rate the game from 1 to 5">${[1, 2, 3, 4, 5].map((n) => `<button class="btn dark" data-a="rate" data-v="${n}" aria-label="${n} out of 5">${n}</button>`).join("")}</div><p class="small ratekey"><span>poor</span><span>brilliant</span></p></div>`);
+// then one question, which they can skip: what they loved (4 or 5) or what we should change (1 to 3), once, sent with the
+// rating to the people who make the game (never shown to the table)
+const rateCard = (me) => (me.rated ? (me.commented ? `<p class="small center">Thanks for rating it ${me.rated} out of 5.</p>` : noteCard(me)) : `<div class="card hot rate"><h2>How was the game?</h2><p class="sub">Tap a number from 1 to 5. It helps us make the game better.</p><div class="grid5" role="group" aria-label="Rate the game from 1 to 5">${[1, 2, 3, 4, 5].map((n) => `<button class="btn dark" data-a="rate" data-v="${n}" aria-label="${n} out of 5">${n}</button>`).join("")}</div><p class="small ratekey"><span>poor</span><span>brilliant</span></p></div>`);
+const noteCard = (me) => `<div class="card hot rate note"><p class="small">Thanks for rating it ${me.rated} out of 5.</p><label class="l" for="note">${me.rated >= 4 ? "What did you love most?" : "What should we change?"}</label><p class="sub">Type a line or two, up to 280 characters. Only the people who make the game will read it. You can skip this.</p><textarea class="f" id="note" maxlength="280" rows="3" autocomplete="off" aria-label="${me.rated >= 4 ? "What did you love most?" : "What should we change?"}"></textarea><div style="height:10px"></div><div class="grid2">${btn("Send", "notef", "note", "dark")}${btn("Skip", "noteskip", null, "ghost")}</div></div>`;
 const reportLink = () => `<div class="row" style="justify-content:center;margin-top:18px">${btn("Report a problem", "report1", null, "ghost sm")}</div>`;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -981,6 +984,8 @@ document.addEventListener("click", async (e) => {
   if (a === "create") return doCreate();
   if (a === "opt") return send({ a: "opts", opts: { [b.dataset.k]: v === "true" ? true : v === "false" ? false : v } });
   if (a === "letin" || a === "keepout") { rejoin = rejoin.filter((r) => r.id !== v); return send({ a, v }); }
+  if (a === "notef") { const x = document.getElementById(v); if (!x || !x.value.trim()) return say("Type something first, or tap Skip.", true); const val = x.value.trim().slice(0, 280); x.value = ""; return send({ a: "comment", v: val }); }
+  if (a === "noteskip") { const x = document.getElementById("note"); if (x) x.value = ""; return send({ a: "comment", v: "" }); }
   if (a === "wordsf") { const x = document.getElementById(v); if (!x || !x.value.trim()) return say("Type something first.", true); const val = x.value.trim(); x.value = ""; return send({ a: "words", v: val }); }
   if (a === "pause" && v !== "off" && !confirm("Pause the game? Every clock stops until you carry on.")) return;
   if (a === "ansf") { const x = document.getElementById(v); if (!x || !x.value.trim()) return say("Type an answer first.", true); const val = x.value.trim(); x.value = ""; return send({ a: "ans", v: val }); }

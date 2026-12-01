@@ -63,6 +63,7 @@ export const trialKeys = (s) => Object.keys(TRIALS).filter((k) => (!TRIALS[k].gh
 // living Forsworn see it, and it's never logged.
 export const WHISPERS = ["Agreed", "Not that one", "I’m under suspicion", "Vote with me tomorrow", "Stay quiet tomorrow", "Someone’s onto us"];
 const WORDS = 140; // the most a last word, or a chat message, may run to
+export const NOTEMAX = 280; // the most the answer to the question after the end's rating may run to
 const chatting = (s, me) => me && me.alive && me.role === "f" && forsworn(s).length > 1 && !["lobby", "oath", "end"].includes(s.phase);
 const chat = (s, pid, text, now) => { s.chat = (s.chat || []).concat([{ f: pid, m: clip(text, WORDS), t: now }]).slice(-200); };
 const TEMPT = { title: "The Temptation", prize: false, rules: "Everyone chooses in secret: PURSE, for the table, or SELF, for yourself. If exactly one person chooses SELF, they get Sanctuary and the Purse grows. If nobody does, the Purse grows by double. If two or more do, nobody gets Sanctuary and the Purse shrinks." };
@@ -870,6 +871,16 @@ export function act(s, pid, a, now, ctx) {
       const r = (s.ratings = s.ratings || {}); if (r[pid]) return need(false, "You’ve already rated it. Thank you.");
       r[pid] = +v; say(s, me.name + " rated the game " + +v + " out of 5", now); return done();
     }
+    // the one question after the rating (4 or 5: what they loved most; 1 to 3: what we should change), once each, with
+    // their rating, for /admin's Feedback list; an empty answer is a Skip. Kept without the player's name (s.notes)
+    case "comment": {
+      if (s.phase !== "end") return need(false);
+      const r = (s.ratings || {})[pid]; if (!r) return need(false, "Rate the game first.");
+      const n = (s.notes = s.notes || {}); if (n[pid]) return need(false, "You’ve already answered. Thank you.");
+      const text = clip(String(typeof v === "string" ? v : "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim(), NOTEMAX).replace(/[\ud800-\udbff]$/, "");
+      n[pid] = { r, t: text, at: now, n: s.players.filter((p) => !p.left && !p.bot).length };
+      say(s, me.name + (text ? " answered the question after the rating" : " skipped the question after the rating"), now); return done();
+    }
     case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false, turned: null, refused: null })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
   }
   return need(false);
@@ -994,7 +1005,7 @@ export function viewFor(s, pid, now) {
     }
     if (s.phase === "night" && me.alive && me.role === "f" && forsworn(s).every((f) => [].concat(s.night.picks[f.id] || []).length >= Math.min(picksOf(s.night), alive(s).length - forsworn(s).length)) && !agreed(s)) o.me.split = true;
     if (s.trial && s.trial.stage === "done" && s.trial.sanct === pid) o.me.wonSanct = me.role === "f" ? "wasted" : "yes";
-    if (s.phase === "end") { o.me.won = s.result.to.includes(pid); o.me.rated = (s.ratings || {})[pid] || 0; }
+    if (s.phase === "end") { o.me.won = s.result.to.includes(pid); o.me.rated = (s.ratings || {})[pid] || 0; if ((s.notes || {})[pid]) o.me.commented = true; }
     if (s.cast && s.cast.id === pid && !s.cast.used && me.alive) o.me.cast = true;
     if (s.crown && s.crown.id === pid && !s.crown.used && me.alive) o.me.crown = true;
     if (s.confess && s.confess.id === pid) o.me.confess = s.confess.of ? P(s, s.confess.of).name : "self";

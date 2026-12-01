@@ -1,6 +1,6 @@
 // Modern's rules engine on its own (no server, no browser): whole games played by simulated phones, every Trial,
 // the Oath, ties, nights, Sanctuary, the final, Honour or Betray, and what each phone may see. node qa/modern-engine.mjs
-import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, notAName, RECRUIT, canShow, NEEDS } from "../worker/src/modern.js";
+import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, notAName, RECRUIT, canShow, NEEDS, NOTEMAX } from "../worker/src/modern.js";
 import { QUIZ_E, QUIZ_M, QUIZ_H, LIKELY, ESTIMATE, CHARADES, XMAS_E, XMAS_M, XMAS_H, XMAS_LIKELY } from "../worker/src/content.gen.js";
 let fails = 0; const check = (name, cond, extra) => { console.log((cond ? "PASS " : "FAIL ") + name + (!cond && extra !== undefined ? " — " + JSON.stringify(extra).slice(0, 300) : "")); if (!cond) fails++; };
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -684,7 +684,17 @@ for (const key of ["rps", "oneleg"]) {
   A(g, g.dir, { a: "tool", v: "end" });
   check("…one tap each, 1 to 5, kept in the log and shown back to that phone", A(g, g.ids[2], { a: "rate", v: "4" }) === null && !!A(g, g.ids[2], { a: "rate", v: 5 }).error && !!A(g, g.ids[3], { a: "rate", v: 9 }).error
     && s.log[0].m === s.players[2].name + " rated the game 4 out of 5" && viewFor(s, g.ids[2], g.now).me.rated === 4 && viewFor(s, g.ids[3], g.now).me.rated === 0);
-  check("…and a new game starts unrated", A(g, g.dir, { a: "again" }) === null && !s.ratings);
+  // then one question (what they loved, or what to change), once each, kept with their rating and no name
+  check("the question after the rating: not before rating", !!A(g, g.ids[3], { a: "comment", v: "lovely" }).error && !viewFor(s, g.ids[3], g.now).me.commented);
+  const long = "<b>Loved</b> the\nnight\u0000\u2028 " + "x".repeat(400);
+  check("…an answer is kept once, with the rating, cleaned and cut to " + NOTEMAX + " characters", A(g, g.ids[2], { a: "comment", v: long }) === null
+    && s.notes[g.ids[2]].r === 4 && s.notes[g.ids[2]].t.startsWith("<b>Loved</b> the night x") && s.notes[g.ids[2]].t.length === NOTEMAX && !/[\n\u0000\u2028]/.test(s.notes[g.ids[2]].t) && s.notes[g.ids[2]].n === 8 && s.notes[g.ids[2]].at === g.now, s.notes);
+  check("…a second answer is refused, and the phone is told it's done", !!A(g, g.ids[2], { a: "comment", v: "again" }).error && s.notes[g.ids[2]].t.startsWith("<b>") && viewFor(s, g.ids[2], g.now).me.commented === true);
+  check("…the log says who answered, never what they typed; nobody's name is in the answer", !JSON.stringify(s.log).includes("Loved") && s.log[0].m === s.players[2].name + " answered the question after the rating" && !JSON.stringify(s.notes).includes(s.players[2].name));
+  A(g, g.ids[3], { a: "rate", v: 2 });
+  check("…Skip (nothing typed) counts as the answer, once", A(g, g.ids[3], { a: "comment", v: "" }) === null && s.notes[g.ids[3]].t === "" && s.notes[g.ids[3]].r === 2 && viewFor(s, g.ids[3], g.now).me.commented === true && !!A(g, g.ids[3], { a: "comment", v: "now I'll say" }).error);
+  check("…nothing for the other phones or the TV", viewFor(s, g.ids[4], g.now).me.commented === undefined && !JSON.stringify(viewFor(s, null, g.now)).includes("Loved") && !JSON.stringify(viewFor(s, g.ids[4], g.now)).includes("Loved"));
+  check("…and a new game starts unrated", A(g, g.dir, { a: "again" }) === null && !s.ratings && !s.notes);
 }
 // 13. from the owner: in a game against bots, most votes go one way, so the vote rarely ties
 {

@@ -335,6 +335,20 @@ with sync_playwright() as p:
     check("…and says thanks", until(lambda: "Thanks for rating it 4 out of 5" in bz.inner_text("#app"), 5))
     log = [x["m"] for x in (bz.evaluate(ADM, [URL + "/api/admin/room/" + room3 + "/room", ""]).get("modern") or {}).get("log", [])]
     check("…kept in the game's log for /admin", "Ryan rated the game 4 out of 5" in log, log[:3])
+    # then one question: for a 4, what they loved most; Send with nothing typed is refused; Send keeps it, once
+    check("…then one question for a 4: what did you love most, with Send and Skip", until(lambda: "What did you love most?" in bz.inner_text("#app") and bz.locator("[data-a=notef]").count() == 1 and bz.locator("[data-a=noteskip]").count() == 1, 5))
+    check("…its box takes up to 280 characters", bz.get_attribute("#note", "maxlength") == "280")
+    bz.click("[data-a=notef]")
+    check("…Send with nothing typed asks for something, or Skip", until(lambda: "or tap Skip" in bz.inner_text("body"), 3))
+    note = "The <i>vote</i> & the bots' night " + str(room3)
+    bz.fill("#note", note); bz.click("[data-a=notef]")
+    check("…Send: the question goes, and the thanks stay", until(lambda: bz.locator("#note").count() == 0 and "Thanks for rating it 4 out of 5" in bz.inner_text("#app"), 5))
+    cm = [c for c in (bz.evaluate(ADM, [URL + "/api/admin/comments", ""]).get("comments") or []) if c.get("room") == room3]
+    check("…in the admin's Feedback list with its rating, room and table size (people, not bots: one here), as typed, no name", len(cm) == 1 and cm[0]["t"] == note and cm[0]["r"] == 4 and cm[0]["n"] == 1 and "Ryan" not in json.dumps(cm), cm)
+    ad.goto(URL + "/admin#feedback"); ad.reload()
+    until(lambda: room3 in ad.inner_text("#cmrows"), 10)
+    row = ad.locator("#cmrows tr", has_text=room3)
+    check("…and the Feedback tab shows it as text: never as HTML", row.count() == 1 and note in row.inner_text() and "4 of 5" in row.inner_text() and ad.locator("#cmrows i").count() == 0, row.inner_text() if row.count() else ad.inner_text("#cmrows")[:200])
     bz.context.close()
 
     wide = [i for i, q in enumerate(phones) if not q.is_closed() and q.evaluate("document.documentElement.scrollWidth") > q.viewport_size["width"]]
