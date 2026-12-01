@@ -196,7 +196,7 @@ export class GameState {
     if (path === "/_init" && req.method === "POST") {
       const b = await req.json();
       if (!(await this.storage.get("meta"))) {
-        await this.storage.put("meta", { room: b.room, expires: b.expires, pass: b.pass || null, created: Date.now(), ...(b.tier ? { tier: b.tier } : {}), ...(b.practice ? { practice: true } : {}), ...(b.startHours ? { startHours: +b.startHours } : {}) });
+        await this.storage.put("meta", { room: b.room, expires: b.expires, pass: b.pass || null, created: Date.now(), ...(b.tier ? { tier: b.tier } : {}), ...(b.practice ? { practice: true } : {}), ...(b.startHours ? { startHours: +b.startHours } : {}), ...(b.once ? { once: true } : {}) });
         await this.storage.setAlarm(b.expires + keepMs(this.env));
       }
       return json({ ok: true });
@@ -446,7 +446,7 @@ export class GameState {
         if (!s) {
           // an app game's tier (tiers.js) decides its Trials; recruiting (the Whisper) is off in the app's games until the
           // app shows it: an app that does sends recruit: true here, or {a: "opts", opts: {recruit: true}} in the lobby
-          s = M.newGame(now, Math.random, meta.tier ? { content: T.tierView(meta.tier).content, recruit: body.recruit === true } : {});
+          s = M.newGame(now, Math.random, meta.tier ? { content: T.tierView(meta.tier).content, recruit: body.recruit === true } : meta.once ? { once: true } : {});
           // testing rooms (the master code) may fix the order of the Trials, so a test can play a known one
           if (meta.pass === "MASTER" && Array.isArray(body.plan)) s.plan = body.plan.filter((k) => M.TRIALS[k]).slice(0, 20);
           // and play a test game against bots, with every clock at ten seconds
@@ -664,10 +664,11 @@ export class Registry {
   }
 
   // startHours: a website Table, which waits for its game until `expires` and closes startHours after the host starts it
-  async room(env, expires, pass, tier, practice, startHours) {
+  // once: a one-party booking's Table, for one game (Play again only after a game its host ended early)
+  async room(env, expires, pass, tier, practice, startHours, once) {
     let code; do code = newRoom(); while (await this.storage.get("room:" + code));
-    await this.storage.put("room:" + code, { pass, expires, created: Date.now(), ...(tier ? { tier } : {}), ...(practice ? { practice: true } : {}), ...(startHours ? { startHours } : {}) });
-    await env.GAME.get(env.GAME.idFromName("room:" + code)).fetch("https://game/_init", { method: "POST", body: JSON.stringify({ room: code, expires, pass, ...(tier ? { tier } : {}), ...(practice ? { practice: true } : {}), ...(startHours ? { startHours } : {}) }) });
+    await this.storage.put("room:" + code, { pass, expires, created: Date.now(), ...(tier ? { tier } : {}), ...(practice ? { practice: true } : {}), ...(startHours ? { startHours } : {}), ...(once ? { once: true } : {}) });
+    await env.GAME.get(env.GAME.idFromName("room:" + code)).fetch("https://game/_init", { method: "POST", body: JSON.stringify({ room: code, expires, pass, ...(tier ? { tier } : {}), ...(practice ? { practice: true } : {}), ...(startHours ? { startHours } : {}), ...(once ? { once: true } : {}) }) });
     if (tier) await this.stat((practice ? "practice_created." : "room_created.") + tier);
     return code;
   }
@@ -1462,7 +1463,7 @@ export class Registry {
         // redeemed already: the same room comes back (a host who lost the link), until it runs out
         if (v.room) return Date.now() < v.expires ? json({ room: v.room, expires: v.expires, again: true }) : json({ error: "That booking has been used, and its game has ended." }, 410);
         const expires = Date.now() + lobbyMs(env);
-        const room = await this.room(env, expires, passKey(b.pass), null, false, hours(env));
+        const room = await this.room(env, expires, passKey(b.pass), null, false, hours(env), true);
         await this.storage.put(k, { ...v, room, expires, redeemed: Date.now() });
         return json({ room, expires });
       });

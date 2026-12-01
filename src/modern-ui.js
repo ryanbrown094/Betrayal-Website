@@ -566,7 +566,7 @@ function toolScreen(me) {
   if (V.phase === "vote") add("Close the vote now", "closeVote", "Counts the votes already in. Nobody else can vote after this.");
   if (V.phase === "night") add("End the night now", "dawnNow", "Morning comes straight away. If nobody has been chosen yet, the game chooses.");
   if ((it && ["open", "study", "prep"].includes(it.stage) && it.end && it.k !== "snap") || ["talk", "vote", "night", "honour"].includes(V.phase) || (V.phase === "dawn" && V.dawn.lastEnd) || (V.phase === "trust" && !V.trust.result)) add("Add a minute", "more", "Adds a minute to the clock that’s running now.");
-  if (!["lobby", "end"].includes(V.phase)) add("End the game now", "end", "Shows everyone’s role and scores the game as it stands, so if any Forsworn are still in, they win.");
+  if (!["lobby", "end"].includes(V.phase)) add("End the game now", "end", "Shows everyone’s role and scores the game as it stands, so if any Forsworn are still in, they win. If something has gone wrong, you can then play again with the same people.");
   const others = V.players.filter((p) => p.id !== me.id);
   const people2 = (a) => `<div class="pick ${pickCls()}">${others.map((p) => `<button data-a="tool" data-v="${a}" data-who="${p.id}">${ART.seal(p)}<span class="nm">${esc(p.name)}</span></button>`).join("")}</div>`;
   return `<h2>Host tools</h2><p class="sub">Use these if something goes wrong. None of them shows you anyone’s role, except the very last one.</p>${closesLine()}
@@ -820,7 +820,7 @@ function end(me) {
   ${r.peeked && r.peeked.length ? `<p class="small">The host used the emergency tool to look at everyone’s role in round ${r.peeked.join(", ")}.</p>` : ""}
   <h2 class="sec">Who was who</h2><ul class="roster">${V.players.slice().sort((a, b) => (a.role === "f" ? 0 : 1) - (b.role === "f" ? 0 : 1)).map((p) => `<li class="${p.role === "f" ? "f" : "l"}">${ART.seal(p)}<span>${esc(p.name)}${p.alive ? "" : ` <i>out</i>`}${p.joined ? ` <i>joined the Forsworn on night ${p.joined}</i>` : ""}</span><em>${p.role === "f" ? "Forsworn" : "Loyal"}</em></li>`).join("")}</ul>
   ${r.awards && r.awards.length ? `<h2 class="sec">The awards</h2><ul class="score awards">${r.awards.map((a) => `<li>${seal(a.id)}<div><b>${esc(a.title)}</b><br><span class="small">${esc(a.name)} ${esc(a.why)}</span></div></li>`).join("")}</ul>` : ""}
-  ${dirCard(btn("Play again with the same people", "again", null, "dark"))}${reportLink()}`;
+  ${dirCard(r.once && !r.early ? `<p>This Table was for one game, and you’ve played it. To play again, book another Table.</p><a class="btn dark" href="/buy">Book another Table</a><p class="small">This Table closes two hours after the last tap.</p>` : `${r.once ? `<p class="small">You ended this game early, so it doesn’t count as your Table’s one game. You can play again with the same people.</p>` : ""}${btn("Play again with the same people", "again", null, "dark")}<p class="small">This Table closes two hours after the last tap, unless you play again.</p>`)}${reportLink()}`;
 }
 // one tap: how the game was (kept in the game's log, for /admin)
 // then one question, which they can skip: what they loved (4 or 5) or what we should change (1 to 3), once, sent with the

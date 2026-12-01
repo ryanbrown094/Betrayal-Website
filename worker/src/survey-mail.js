@@ -128,7 +128,7 @@ export function apologyEmail({ code, host }) {
   const site = "https://" + host, open = `${site}/?code=${encodeURIComponent(code)}#start`, c = esc(code);
   const subject = "We’re sorry: a free game of The Betrayal";
   const lead = "We’re sorry your game of The Betrayal wasn’t the night we meant it to be.";
-  const offer = "We’d love you to give it another go, on us. Here’s a booking code for a free game: one Table for a party of 8 to 24 players, open for 48 hours from when the game starts.";
+  const offer = "We’d love you to give it another go, on us. Here’s a booking code for a free game: one Table, which is one game for 8 to 24 players, with 48 hours from the start to finish it.";
   const how = "Use it whenever you like. On the night, tap the button below on the phone you’ll play on, or go to " + host + " and enter the code. We hope you enjoy it this time.";
   const html = frame({
     site, host, title: subject, preheader: `Your free booking code: ${code}. One Table, whenever you’re ready.`,
@@ -140,7 +140,7 @@ export function apologyEmail({ code, host }) {
 
 We're sorry your game of The Betrayal wasn't the night we meant it to be.
 
-We'd love you to give it another go, on us. Here's a booking code for a free game: one Table for a party of 8 to 24 players, open for 48 hours from when the game starts.
+We'd love you to give it another go, on us. Here's a booking code for a free game: one Table, which is one game for 8 to 24 players, with 48 hours from the start to finish it.
 
 Your code: ${code}
 

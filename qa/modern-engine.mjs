@@ -509,6 +509,15 @@ check("every table opens with Most Likely To (8 and 9 players included)", [8, 9,
   const v = viewFor(s, g.ids[5], g.now);
   check(`…from the middle of the game, paused: every role shown, scored as it stands (${s.result && s.result.winner})`, r === null && s.phase === "end" && !s.paused && s.result.early === true && s.result.winner === "forsworn" && !s.honour && v.result.early === true && v.players.every((p) => p.role) && !v.reveal);
   check("…and play again from there", A(g, g.dir, { a: "again" }) === null && s.phase === "lobby");
+  // a one-party Table (opts.once): one game played to the end; a game its host ended early doesn't count
+  const go = (x) => { A(x, x.dir, { a: "start" }); A(x, x.dir, { a: "tool", v: "deal" }); A(x, x.dir, { a: "tool", v: "begin" }); A(x, x.dir, { a: "tool", v: "end" }); return x; };
+  const o = go(setup(8, { once: true }));
+  check("one game a Table: a game ended early can be played again, and the Table stays one-game", viewFor(o.s, o.dir, o.now).result.once === true && A(o, o.dir, { a: "again" }) === null && o.s.phase === "lobby" && o.s.opts.once === true);
+  o.s.phase = "end"; o.s.result = { ...(o.s.result || {}), winner: "loyal", to: [], awards: [], early: undefined };
+  const no = A(o, o.dir, { a: "again" });
+  check("…but not one played to the end, and the host is told why", !!no && /one game/.test(no.error) && o.s.phase === "end");
+  const p = go(setup(8)); p.s.result.early = undefined;
+  check("…while any other Table plays again after a finished game", !viewFor(p.s, p.dir, p.now).result.once && A(p, p.dir, { a: "again" }) === null);
 }
 { // a game saved before talkEach (its opts said talk: 240, the whole time) talks thirty seconds a player, not two hours
   const g = begin(10), s = g.s; delete s.opts.talkEach; s.opts.talk = 240; roles(g, [3, 4]); A(g, g.dir, { a: "cont" });

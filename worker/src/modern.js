@@ -881,7 +881,7 @@ export function act(s, pid, a, now, ctx) {
       n[pid] = { r, t: text, at: now, n: s.players.filter((p) => !p.left && !p.bot).length };
       say(s, me.name + (text ? " answered the question after the rating" : " skipped the question after the rating"), now); return done();
     }
-    case "again": { if (!dir || s.phase !== "end") return need(false); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false, turned: null, refused: null })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
+    case "again": { if (!dir || s.phase !== "end") return need(false); if (s.opts.once && s.result && !s.result.early) return need(false, "This Table was for one game, and that game has been played. To play again, book another Table."); const keep = s.players.filter((p) => !p.left).map((p) => ({ ...p, role: null, alive: true, optIn: null, acked: false, shield: null, revealed: false, exiled: null, died: null, dying: false, turned: null, refused: null })); const g = newGame(now, rnd, s.opts); if (s.test) g.test = true; if (s.practice) g.practice = true; g.plan = s.plan; g.players = keep; g.director = s.director; if (s.booker) g.booker = s.booker; g.ver = s.ver + 1; Object.keys(s).forEach((k) => delete s[k]); Object.assign(s, g); return null; }
   }
   return need(false);
 }
@@ -983,7 +983,7 @@ export function viewFor(s, pid, now) {
   if (s.trust && s.phase === "trust") o.trust = { end: s.trust.end, voted: Object.keys(s.trust.votes).length, of: alive(s).length, result: s.trust.result, count: s.trust.count, mine: me ? s.trust.votes[pid] || null : null };
   if (s.unmask && s.phase === "unmask") o.unmask = { order: s.unmask.order, shown: s.unmask.shown };
   if (s.honour && s.phase === "honour") o.honour = { end: s.honour.end, made: Object.keys(s.honour.choices).length, of: forsworn(s).length, mine: me ? s.honour.choices[pid] || null : null };
-  if (over) o.result = { ...s.result, to: s.result.to.map((id) => P(s, id).name), honour: s.honour ? Object.entries(s.honour.choices).map(([id, c]) => [P(s, id).name, c]) : null };
+  if (over) o.result = { ...s.result, ...(s.opts.once ? { once: true } : {}), to: s.result.to.map((id) => P(s, id).name), honour: s.honour ? Object.entries(s.honour.choices).map(([id, c]) => [P(s, id).name, c]) : null };
   if (me) {
     o.me = { id: me.id, name: me.name, left: me.left || undefined, alive: me.alive && !me.dying, director: s.director === pid, role: s.phase === "lobby" || s.phase === "oath" ? null : me.role, optIn: me.optIn, acked: me.acked, shield: me.shield && me.shield.round === s.round && me.role !== "f" ? true : false, ghostPts: !me.alive && !me.left ? (s.stats.ghostPts || {})[pid] || 0 : undefined };
     if (me.role === "f" && !["lobby", "oath"].includes(s.phase)) o.me.allies = s.players.filter((p) => p.role === "f" && p.id !== pid).map((p) => ({ name: p.name, alive: p.alive, ...(p.turned ? { joined: p.turned } : {}) }));
