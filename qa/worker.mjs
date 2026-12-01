@@ -82,6 +82,17 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   const got = await Promise.all([...Array(10)].map((_, i) => redeem(i)));
   check("one booking code redeemed ten times at once opens one Table, and all ten get it", new Set(got.map((g) => g.room)).size === 1 && opened.length === 1 && got.filter((g) => g.again).length === 9, { rooms: [...new Set(got.map((g) => g.room))], opened: opened.length });
 }
+// a one-party booking's Table is for one game: the Registry marks it, and its game carries the mark
+{
+  const inits = [], GAME = { idFromName: (n) => n, get: () => ({ fetch: async (u, init) => { inits.push(JSON.parse(init.body)); return new Response("{}") } }) };
+  const reg = new Registry({ storage: store(new Map()) }, { GAME, PASS_HOURS: "48" });
+  const [key] = await reg.mint(1, "", "test");
+  await reg.fetch(new Request("https://registry/redeem", { method: "POST", headers: { "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ pass: shownPass(key) }) }));
+  const mem = new Map(), DO = new GameState({ storage: store(mem) }, {});
+  await DO.fetch(new Request("http://x/_init", { method: "POST", body: JSON.stringify({ room: "ONEGM1", expires: Date.now() + 3600000, ...inits[0], pass: null }) }));
+  await req(DO, "POST", "/api/m/create", {}, { name: "Ann" });
+  check("a one-party Table is made for one game, and its game knows it", inits.length === 1 && inits[0].once === true && mem.get("meta").once === true && mem.get("modern").opts.once === true, inits);
+}
 {
   const mem = new Map(), DO = new GameState({ storage: store(mem) }, {});
   await DO.fetch(new Request("http://x/_init", { method: "POST", body: JSON.stringify({ room: "TESTRM", expires: Date.now() + 3600000, pass: "MASTER" }) }));

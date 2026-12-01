@@ -86,7 +86,7 @@ This page describes the game as most people play it, with everyone on their own 
 - Players  8 to 24 in one room. It’s best with 8 to 16.
 - Time  About 45 minutes for 8 to 10 players, an hour to an hour and a quarter for 12 to 16, and an hour and a half to two hours for 20 to 24. Classic takes about 3 to 3½ hours for 8 to 12.
 - You need  A phone each with a web browser, and a prize. A TV is optional.
-- Price  £10 for one Table, open for 48 hours from when the game starts, or £20 a month as a Regular.
+- Price  £10 for one game, with 48 hours from the start to finish it, or £20 a month as a Regular.
 
 ## The idea
 A few of your guests are secretly the Forsworn. They are the traitors, and they know who each other are. Everyone else is one of the Loyal, and the Loyal don’t know who anyone is. Every night the Forsworn poison someone, which puts that player out of the game. Every day, everyone votes to throw someone out. The Loyal win if they vote out every Forsworn before the end. The Forsworn win if even one of them is still in the game when it finishes.
@@ -285,7 +285,7 @@ The Betrayal is a party game that runs all of this for you on everyone’s own p
 - At night everyone taps a name, so nobody can tell who is choosing. The victim learns they were poisoned in secret, then announces it at dawn.
 - The game plans its own rounds for your group size, up to 24 players. It ends with the Unmasking, when every role is shown, and up to six awards.
 
-It costs £10 for one party, or £20 a month as a Regular. One party is a Table, which stays open for 48 hours from when the game starts. A TV makes it a show but is optional. On the phones, a game takes about 45 minutes for 8 to 10 players. For a longer, more immersive evening, every Table can also be played Classic, with blindfolds, chalkboards and a Keeper who reads the script.
+It costs £10 for one party, or £20 a month as a Regular. One party is a Table: one game, with 48 hours from the start to finish it. A TV makes it a show but is optional. On the phones, a game takes about 45 minutes for 8 to 10 players. For a longer, more immersive evening, every Table can also be played Classic, with blindfolds, chalkboards and a Keeper who reads the script.
 Book a TableRead the rulesSee a game
 Planning the whole evening, from the invitations to the food? See traitors party ideas.
 
@@ -439,7 +439,7 @@ Nobody is murdered, exactly. The Forsworn poison someone each night, and the vic
 - A prize. Unless you choose something else, it’s chocolate coins, one for every 100 points the winners take from the Purse.
 - A TV if you have one, with a laptop connected or casting to it. It puts the questions, votes and reveals on the big screen, with music, but it’s optional.
 
-A Table costs £10 for one party of 8 to 24 players, and stays open for 48 hours from when the game starts. A Regular pays £20 a month and can start a new Table whenever they like. For a longer, more immersive evening, every Table can also be played Classic, with a Keeper, blindfolds and chalkboards.
+A Table costs £10 for one game for 8 to 24 players, with 48 hours from the start to finish it. A Regular pays £20 a month and can start a new game whenever they like. For a longer, more immersive evening, every Table can also be played Classic, with a Keeper, blindfolds and chalkboards.
 Book a TableHow to playSee a game
 Want to run a hidden-traitor game without an app? Read how to host a traitors-style game night at home. Already know Werewolf or Mafia? Read how The Betrayal compares.
 
@@ -580,7 +580,7 @@ About 45 minutes for 8 to 10 players, an hour to an hour and a quarter for 12 to
 No. Everyone plays in their phone’s web browser, with no app to install and no account to make.
 
 ### How much does it cost?
-A Table costs £10 for one party of 8 to 24 players. It stays open for 48 hours from when the game starts.
+A Table costs £10 for one game for 8 to 24 players. Once you start, you have 48 hours to finish it.
 
 ### Is it suitable for a family Christmas?
 It’s made for adults. It needs 8 or more players who can keep a straight face and a secret. The theme is a poisoning each night, but there’s nothing gory on screen.
@@ -656,7 +656,7 @@ Yes. There are no forfeits, no drinking and nothing to perform alone unless you 
 No. Everyone plays in their phone’s web browser, with no app to install and no account to make.
 
 ### How much does it cost?
-£10 a Table, which covers one game for 8 to 24 players. A Table stays open for 48 hours from when the game starts, and you can book it weeks ahead.
+£10 a Table, which covers one game for 8 to 24 players. Once you start, you have 48 hours to finish it, and you can book it weeks ahead.
 
 
 ---
@@ -670,7 +670,7 @@ For a New Year’s Eve party, choose a game that everyone plays at once and that
 - Players  8 to 24 in one room. It’s best with 8 to 16.
 - Time  About 45 minutes for 8 to 10 players, and up to about two hours for 24.
 - You need  A phone each with a web browser, and a prize. A TV is optional.
-- Price  £10 for the whole party. The Table stays open for 48 hours from when the game starts.
+- Price  £10 for one game for the whole party, with 48 hours from the start to finish it.
 - Midnight  The host can pause the game, which stops every clock, for the countdown.
 
 ## What time should the game start?
