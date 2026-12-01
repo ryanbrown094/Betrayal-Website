@@ -25,6 +25,9 @@ const hours = (env) => Math.max(0.0001, +(env.PASS_HOURS || 48));
 // a website Table waits for its game this long (LOBBY_DAYS, default 30); its PASS_HOURS start when the host starts it
 const lobbyMs = (env) => Math.max(0.00001, +(env.LOBBY_DAYS || 30)) * 86400000;
 const keepMs = (env) => Math.max(0.00001, +(env.KEEP_DAYS || 7)) * 86400000;
+// a finished game (Modern at its end, Classic at its final screen) closes its Table this long after anyone last did
+// anything there (END_CLOSE_HOURS, default 2): a phone merely left open on the end screen doesn't keep it open
+const endCloseMs = (env) => Math.max(0.00001, +(env.END_CLOSE_HOURS ?? 2) || 2) * 3600000;
 const pad = (n) => String(n).padStart(9, "0");
 const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
 // time-ordered keys: the newest sort last
@@ -99,10 +102,43 @@ export class GameState {
   // (a room with an issue report is kept until keepUntil, so its recording can still be replayed)
   async alarm() {
     const m = await this.storage.get("meta");
+    // a finished game nobody has touched for END_CLOSE_HOURS: the Table closes now (its deletion comes KEEP_DAYS later)
+    if (m && m.endClose && Date.now() < m.expires && Date.now() >= m.endClose) return this.endClose(m);
+    // too soon to delete (the close was pushed back, or the game left its end, since this alarm was set): set it again
+    if (m && m.expires && Date.now() < m.expires + keepMs(this.env)) return this.arm(m);
     if (m && m.keepUntil && m.keepUntil > Date.now()) return this.storage.setAlarm(m.keepUntil);
     // what the admin keeps of the game: how it went, without anyone's names
     if (m && m.room && this.env.REGISTRY) await registry(this.env).fetch("https://registry/room-summary", { method: "POST", body: JSON.stringify({ room: m.room, summary: await this.summary(m) }) }).catch(() => null);
     await this.storage.deleteAll();
+  }
+
+  // The room's one alarm: the finished game's close (endClose), while it's before the Table's own closing time, or else
+  // the deletion, KEEP_DAYS after it closes (or at keepUntil, for a room a problem report keeps)
+  async arm(meta) {
+    const del = Math.max(meta.expires + keepMs(this.env), meta.keepUntil || 0);
+    await this.storage.setAlarm(meta.endClose && meta.endClose < meta.expires ? Math.min(meta.endClose, del) : del);
+  }
+
+  // A finished game. atEnd: Modern is at its end, or Classic at its final screen. acted: this request was something a
+  // person did (a player's tap, the host's tools, Play again, a Keeper's save), not a poll, a device trail or a request
+  // to come back in that's waiting for an answer. Reaching the end sets the close END_CLOSE_HOURS on (and tells the
+  // Registry when the game ended, for the morning-after survey); each action pushes it back; leaving the end (Play
+  // again, an undo) clears it. A Table reopened after it closed this way (an extension) stays open to its new time.
+  async endWatch(atEnd, acted, hint) {
+    if (hint && (atEnd ? hint.endHold || (hint.endClose && !acted) : !hint.endClose && !hint.endHold)) return; // (nothing to change: every poll)
+    const m = await this.storage.get("meta"), now = Date.now();
+    if (!m || now >= m.expires) return;
+    if (!atEnd) { if (m.endClose || m.endHold) { delete m.endClose; delete m.endHold; await this.storage.put("meta", m); await this.arm(m); } return; }
+    if (m.endHold || (m.endClose && !acted)) return;
+    const first = !m.endClose; m.endClose = now + endCloseMs(this.env);
+    await this.storage.put("meta", m); await this.arm(m);
+    if (first && this.env.REGISTRY) await registry(this.env).fetch("https://registry/room-ended", { method: "POST", body: JSON.stringify({ room: m.room, at: now }) }).catch(() => null);
+  }
+  // closed as expiry closes it: writes get 423 and every screen says so; the Registry's record closes now too
+  async endClose(m) {
+    const now = Date.now(); delete m.endClose; m.expires = now; m.endClosed = now;
+    await this.storage.put("meta", m); await this.arm(m);
+    if (this.env.REGISTRY) await registry(this.env).fetch("https://registry/room-closed", { method: "POST", body: JSON.stringify({ room: m.room, at: now }) }).catch(() => null);
   }
 
   // How a room's game went, with no names in it: kept by the Registry when the room is deleted, and read by the morning
@@ -127,7 +163,7 @@ export class GameState {
   async clockStart(meta) {
     if (!meta.startHours || meta.started) return;
     const t = Date.now(); meta.started = t; meta.expires = t + meta.startHours * 3600000; delete meta.startHours;
-    await this.storage.put("meta", meta); await this.storage.setAlarm(Math.max(meta.expires + keepMs(this.env), meta.keepUntil || 0));
+    await this.storage.put("meta", meta); await this.arm(meta);
     if (this.env.REGISTRY) await registry(this.env).fetch("https://registry/room-started", { method: "POST", body: JSON.stringify({ room: meta.room, started: t, expires: meta.expires }) }).catch(() => null);
   }
 
@@ -169,7 +205,7 @@ export class GameState {
     if (!meta) return json({ error: "No game with that code" }, 404);
     // made by the Registry when a subscriber starts a new game: this room goes read-only now
     if (path === "/_close" && req.method === "POST") {
-      if (Date.now() < meta.expires) { meta.expires = Date.now(); await this.storage.put("meta", meta); await this.storage.setAlarm(meta.expires + keepMs(this.env)); }
+      if (Date.now() < meta.expires) { meta.expires = Date.now(); delete meta.endClose; await this.storage.put("meta", meta); await this.arm(meta); }
       return json({ ok: true });
     }
     // made by the Registry when the admin extends a Table: it closes later (and reopens if it had closed)
@@ -177,14 +213,15 @@ export class GameState {
       const eb = await req.json().catch(() => ({})), e = +eb.expires || 0;
       // a Table still waiting for its game: its game gets the extra hours once it starts
       if (eb.addHours && meta.startHours && !meta.started) { meta.startHours += +eb.addHours; await this.storage.put("meta", meta); return json({ ok: true, expires: meta.expires, startHours: meta.startHours }); }
-      if (e > Date.now()) { meta.expires = e; await this.storage.put("meta", meta); await this.storage.setAlarm(Math.max(e + keepMs(this.env), meta.keepUntil || 0)); }
+      // (a Table that closed by itself after its game ended stays open to the new time, until a new game ends)
+      if (e > Date.now()) { if (meta.endClosed || meta.endClose) { meta.endHold = true; delete meta.endClose; } meta.expires = e; await this.storage.put("meta", meta); await this.arm(meta); }
       return json({ ok: true, expires: meta.expires });
     }
     // an issue report was filed: keep the room (and its recording) at least this long
     if (path === "/_keep" && req.method === "POST") {
       const b = await req.json().catch(() => ({})), until = Math.min(Date.now() + 120 * 86400000, +b.until || 0);
       meta.keepUntil = Math.max(meta.keepUntil || 0, until); meta.reports = [...(meta.reports || []), clip(b.id, 20)].slice(-50);
-      await this.storage.put("meta", meta); await this.storage.setAlarm(Math.max(meta.expires + keepMs(this.env), meta.keepUntil));
+      await this.storage.put("meta", meta); await this.arm(meta);
       return json({ ok: true, rec: (await this.storage.get("recN")) || 0 });
     }
     // the admin page's views of a room (the router only forwards these from /api/admin/…)
@@ -243,9 +280,15 @@ export class GameState {
     // asked by the Registry before the day-old reminder (extend.html): has a game here reached its end?
     if (path === "/_done") { const m = await this.storage.get("modern"), st = m ? null : await this.storage.get("state"); return json({ done: m ? m.phase === "end" : !!(st && st.winner) }); }
     if (path === "/_mode") return json({ mode: (await this.storage.get("modern")) ? "modern" : (await this.storage.get("state")) ? "classic" : null });
-    if (path.startsWith("/api/m")) return this.modern(req, url, path, meta, room, expired);
+    if (path.startsWith("/api/m")) {
+      // a finished game's close (endWatch): set when it reaches the end, pushed back by what someone did (hit.acted)
+      const hit = { acted: false }, res = await this.modern(req, url, path, meta, room, expired, hit);
+      if (!expired && this.mstate && this.mstate.director) await this.endWatch(this.mstate.phase === "end", hit.acted && res.status < 400, meta);
+      return res;
+    }
 
     const current = (await this.storage.get("state")) ?? null;
+    if (req.method === "GET" && !expired && current) await this.endWatch(current.phase === "final", false, meta); // (its final screen: the winner and the awards)
     const pin = req.headers.get("X-Pin") || "";
     const ip = req.headers.get("CF-Connecting-IP") || "?";
     const authed = !!current && current.hostPin === pin;
@@ -271,6 +314,7 @@ export class GameState {
       }
       const settings = { v: 1, off };
       await this.storage.put("settings", settings);
+      if (current) await this.endWatch(current.phase === "final", true);
       return json({ settings });
     }
 
@@ -291,6 +335,7 @@ export class GameState {
     if (req.method === "DELETE") {
       if (current && current.gid) await this.storage.put("wiped", addWiped(await this.storage.get("wiped"), current.gid));
       await this.storage.delete("state"); await this.record(null, "wipe");
+      await this.endWatch(false, true);
       return json({ state: null, auth: true });
     }
     if (req.method === "PUT") {
@@ -304,6 +349,7 @@ export class GameState {
       if (no) return no.body ? json(no.body, no.status) : text(no.text, no.status);
       await this.storage.put("state", body.state); await this.record(body.state, current ? "save" : "start");
       if (meta.startHours && body.state.phase && body.state.phase !== "lobby") await this.clockStart(meta);
+      await this.endWatch(body.state.phase === "final", true);
       // the poll tag of what was saved, so the Keeper's next poll is "same" rather than the game it just sent (not echoed back)
       return json({ auth: true, tag: tagOf(body.state, true) });
     }
@@ -313,7 +359,7 @@ export class GameState {
   async appVersions() { return this.appua || (this.appua = Object.assign(Object.create(null), (await this.storage.get("appua")) || {})); }
   // Modern (see modern.js): the game runs here. Every request first moves the clocks on (tick), then answers with what
   // that phone may see. A phone proves who it is with the token it was given when it joined (X-Tok).
-  async modern(req, url, path, meta, room, expired) {
+  async modern(req, url, path, meta, room, expired, hit = {}) {
     // the page build this Worker serves (safe deploys, below): the BUILD var deploy.sh sets, or else (a Git-integration
     // deploy sets none) the deployed build.txt, read once per room instance (a deploy restarts every room), and first,
     // before the game is read, as reading a file lets other requests in
@@ -416,7 +462,7 @@ export class GameState {
         if (d) {
           if (now - (d.seen || d.joined || 0) > 20000 && now - this.awake > 20000) {
             moved(d); d.tok = M.newTok(); d.seen = now; d.cl = cl; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
-            s.ver++; await save(); return json({ tok: d.tok, view: viewOf(s, d, now), room, back: true });
+            s.ver++; await save(); hit.acted = true; return json({ tok: d.tok, view: viewOf(s, d, now), room, back: true });
           }
           return json({ error: "Your game is still open on another phone or browser. Close it there, and this phone takes over as host within half a minute.", mode: "modern", busy: true }, 409);
         }
@@ -424,7 +470,7 @@ export class GameState {
         const j = M.join(s, body.name, now, Math.random, false, meta.room); if (j.error) return json(j, 400);
         reported(j.id);
         if (s.test || s.practice) M.addBots(s, Math.max(M.MINP, Math.min(s.practice ? 16 : M.MAXP, +body.bots || (s.practice ? 10 : 8))), now, Math.random);
-        s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
+        s.ver++; await save(); hit.acted = true; return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
     });
     if (!s || (!s.director && path !== "/api/m")) return json({ none: true, classic: !!(await this.storage.get("state")), room });
     // a rules bug must never lock the room: log it and carry on answering. Once the Table has closed, the game stands
@@ -433,7 +479,7 @@ export class GameState {
     if (meta.startHours && s.started) await this.clockStart(meta);
     // an app game that got going (tiers.js): counted once, with its tier and size, for the app's conversion figure
     if (meta.tier && !meta.practice && !meta.counted && s.round >= 1) {
-      meta.counted = true; await this.storage.put("meta", meta);
+      meta.counted = true; await this.storage.put("meta", { ...(await this.storage.get("meta")), counted: true }); // (as it is now: endWatch may have changed it)
       await registry(this.env).fetch("https://registry/stat", { method: "POST", body: JSON.stringify({ e: "round_started." + meta.tier + (s.players.filter((p) => !p.left).length >= 6 ? ".6" : "") }) }).catch(() => null);
     }
 
@@ -444,7 +490,7 @@ export class GameState {
       if (s.phase !== "lobby") {
         const name = String(body.name || "").trim().toLowerCase(), p = s.players.find((x) => x.name.toLowerCase() === name && !x.left);
         if (!p) return json({ error: "This game has already started, and nobody here is called that." }, 409);
-        s.rejoin = (s.rejoin || []).filter((x) => x.pid !== p.id).concat([{ id: Math.random().toString(36).slice(2, 10), pid: p.id, t: now }]).slice(-10); s.ver++; await save();
+        s.rejoin = (s.rejoin || []).filter((x) => x.pid !== p.id).concat([{ id: Math.random().toString(36).slice(2, 10), pid: p.id, t: now }]).slice(-10); s.ver++; await save(); hit.acted = true;
         return json({ req: s.rejoin[s.rejoin.length - 1].id, waiting: true });
       }
       const j = M.join(s, body.name, now, Math.random, false, meta.room);
@@ -455,11 +501,11 @@ export class GameState {
         const quiet = !!p && now - (p.seen || p.joined || 0) > 20000 && now - this.awake > 20000;
         if (quiet && body.reclaim === true) {
           moved(p); p.tok = M.newTok(); p.seen = now; p.cl = cl; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
-          s.ver++; await save(); return json({ tok: p.tok, view: viewOf(s, p, now), room });
+          s.ver++; await save(); hit.acted = true; return json({ tok: p.tok, view: viewOf(s, p, now), room });
         }
         return json({ ...j, ...(quiet ? { reclaim: p.name } : {}) }, 400);
       }
-      reported(j.id); s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
+      reported(j.id); s.ver++; await save(); hit.acted = true; return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
     }
     if (path === "/api/m/upgrade" && req.method === "POST") {
       if (expired) return json({ error: "This Table has closed.", room }, 423);
@@ -469,9 +515,9 @@ export class GameState {
       const r = await registry(this.env).fetch("https://registry/attach", { method: "POST", headers: { "CF-Connecting-IP": req.headers.get("CF-Connecting-IP") || "?" }, body: JSON.stringify({ pass: body.pass, room: meta.room, expires: meta.expires }) });
       const out = await r.json().catch(() => ({ error: "That didn’t work. Try again." }));
       if (!r.ok) return json(out, r.status);
-      meta.tier = T.higher(meta.tier, out.tier); await this.storage.put("meta", meta);
+      meta.tier = T.higher(meta.tier, out.tier); await this.storage.put("meta", { ...(await this.storage.get("meta")), tier: meta.tier });
       s.opts.content = T.tierView(meta.tier).content; // every Trial and the full banks, from the next one on
-      s.ver++; await save(); // every phone and the TV see the new tier with their next poll
+      s.ver++; await save(); hit.acted = true; // every phone and the TV see the new tier with their next poll
       return view({ room: { ...room, tier: T.tierView(meta.tier) } });
     }
     if (path === "/api/m/act" && req.method === "POST") {
@@ -486,22 +532,25 @@ export class GameState {
           moved(p); p.tok = M.newTok(); r.tok = p.tok; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
         }
         else s.rejoin = s.rejoin.filter((x) => x !== r);
-        s.ver++; await save(); return view();
+        s.ver++; await save(); hit.acted = true; return view();
       }
       if (body.a === "takeover") {
         if (me.left || s.director === me.id) return view();
         if (!hostGone()) return json({ error: s.paused ? "The game is paused, so nobody can take over as host. The host can come back on a new phone, and anyone at the table can let them in." : "The host’s phone is still connected.", view: viewOf(s, me, now), ...pending() }, 409);
         const was = (s.players.find((p) => p.id === s.director) || {}).name || "the host";
         s.director = me.id; s.log = [{ t: now, m: me.name + " took over as host from " + was }, ...(s.log || [])].slice(0, 300);
-        s.ver++; await save(); return view();
+        s.ver++; await save(); hit.acted = true; return view();
       }
       const r = M.act(s, me.id, body, now, ctx);
       if (r && r.error) return json({ ...r, view: viewOf(s, me, now) }, 409);
-      M.tick(s, now, ctx); await save();
+      M.tick(s, now, ctx); await save(); hit.acted = true;
       if (body.a === "rate" && this.env.REGISTRY) { // the end screen's 1 to 5, to the Registry for the admin's rooms list and the morning email
         const rs = Object.values(s.ratings || {}).filter((x) => x > 0);
         if (rs.length) await registry(this.env).fetch("https://registry/room-rated", { method: "POST", body: JSON.stringify({ room: meta.room, rated: rs.length, rating: Math.round((rs.reduce((a, x) => a + x, 0) / rs.length) * 10) / 10 }) }).catch(() => null);
       }
+      // and the answer to the question after it, with its rating and the table's size: no name (a Skip sends nothing)
+      const note = body.a === "comment" && (s.notes || {})[me.id];
+      if (note && note.t && this.env.REGISTRY) await registry(this.env).fetch("https://registry/room-rated", { method: "POST", body: JSON.stringify({ room: meta.room, comment: { r: note.r, t: note.t, at: note.at, n: note.n } }) }).catch(() => null);
       return view(r && r.peek ? { peek: r.peek } : null);
     }
     if (path === "/api/m" && req.method === "GET") {
@@ -541,6 +590,27 @@ export class Registry {
       logErr(this.env, { src: "mail", msg: "The booking email didn’t send: " + clip((e && e.message) || e, 240), pass: shownPass(key) });
       return false;
     }
+  }
+
+  // The feedback survey for a booking (survey-mail.js): the admin's Survey (to: an address they typed), or by itself the
+  // morning after a game (room: the Table it's about). One link per booking, sent again on the admin's say-so; recorded as
+  // survey:<token> and, on the booking, survey and surveyed. Returns {ok, to} or {error, status}.
+  async sendSurvey(key, v, typed, room) {
+    if (v.revoked || v.pending) return { error: v.revoked ? "That code is cancelled." : "That code hasn’t been paid for.", status: 409 };
+    if (v.noMail) return { error: "They asked not to get feedback emails when they booked.", status: 409 };
+    const to = (typed || String(v.email || (/@/.test(String(v.note || "")) ? v.note : "")).trim()).slice(0, 200);
+    if (!to) return { error: "There’s no email address on this code. Type one in.", status: 400 };
+    if (!/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(to)) return { error: "That isn’t an email address.", status: 400 };
+    if (!this.env.MAIL) return { error: "Email isn’t set up (no MAIL binding).", status: 503 };
+    if (await this.storage.get("svoff:" + to.toLowerCase())) return { error: to + " asked not to get feedback emails.", status: 409 };
+    const old = v.survey && (await this.storage.get("survey:" + v.survey));
+    if (old && old.answered) return { error: "They’ve already answered" + (old.code ? " (their code is " + old.code + ")" : "") + ".", status: 409 };
+    const token = old ? old.token : newToken(), sent = Date.now();
+    try { await sendFeedbackMail(this.env, to, surveyEmail({ token, host: this.env.SITE_HOST || "thebetrayal.co.uk" })); }
+    catch (e) { logErr(this.env, { src: "mail", msg: "The " + (room ? "morning-after " : "") + "survey email didn’t send: " + clip((e && e.message) || e, 240), pass: shownPass(key), ...(room ? { room } : {}) }); return { error: "It didn’t send. The error log says why.", status: 502 }; }
+    await this.storage.put({ ["survey:" + token]: { ...(old || { token, pass: key, room: room || v.room || null }), email: to, sent, sends: ((old && old.sends) || 0) + 1, ...(room && !old ? { auto: sent } : {}) },
+      ["pass:" + key]: { ...(await this.storage.get("pass:" + key)), survey: token, surveyed: sent, ...(room ? { surveyAuto: sent } : {}) } });
+    return { ok: true, to };
   }
 
   // the owner hears of each sale, refund, cancelled Regular and refused renewal (ALERT_TO), once per event: the webhook
@@ -712,9 +782,10 @@ export class Registry {
         if (v.paid > since) sales.push(v); if (v.refunded > since) refunds.push(v); if (v.subEnded > since) ended.push([k, v]); if (v.failed > since) failed.push([k, v]);
       }
       // the rooms opened, by how they were paid for (as the admin's Rooms tab sorts them); and the end screen's ratings
-      const kinds = { web: 0, app: 0, codes: 0, free: 0, practice: 0 }, rated = [];
+      const kinds = { web: 0, app: 0, codes: 0, free: 0, practice: 0 }, rated = [], said = [];
       for (const [k, v] of await this.storage.list({ prefix: "room:" })) {
         if (v.ratedAt > since) rated.push([k.slice(5), v]);
+        for (const c of v.comments || []) if (c.at > since) said.push([k.slice(5), c]);
         if (!(v.created > since)) continue;
         const p = v.pass && pk.get(v.pass), src = p ? String(p.source || "admin") : "";
         if (v.pass === "MASTER" || (!v.pass && !v.tier) || (p && p.apple && p.apple.env && p.apple.env !== "Production")) tests++;
@@ -746,6 +817,7 @@ export class Registry {
         failed.length ? "Payments refused: " + failed.length + " (" + failed.map(([k, v]) => shownPass(k.slice(5)) + ": " + (v.failWhy || "refused")).join("; ") + ")" : null,
         "Tables opened: " + games + (games ? " (" + [kinds.web && kinds.web + " paid on the website", kinds.app && kinds.app + " with an App Store pass", kinds.codes && kinds.codes + " with a free code", kinds.free && kinds.free + " free in the app"].filter(Boolean).join(", ") + ")" : "") + (kinds.practice || tests ? "; and " + [kinds.practice && kinds.practice + " practice " + (kinds.practice === 1 ? "game" : "games") + " in the app", tests && tests + " test " + (tests === 1 ? "room" : "rooms")].filter(Boolean).join(", ") : ""),
         rated.length ? "Rated at the end of the game: " + rated.map(([code, v]) => code + " " + v.rating + " out of 5 (" + v.rated + (v.rated === 1 ? " player" : " players") + ")").join(" · ") : null,
+        said.length ? "Said after rating it:\n" + said.sort((a, c) => a[1].at - c[1].at).map(([code, c]) => "  " + code + " (" + c.r + " out of 5" + (c.n ? ", " + c.n + " players" : "") + "): “" + clip(String(c.t).replace(/\s+/g, " "), 280) + "”").join("\n") : null,
         waiting.length ? "Opened but not started yet: " + waiting.map((x) => x.code + " (opened " + at(x.r.created) + ", " + (+x.s.players || 0) + " in the lobby" + (x.s.joinOnly ? ", " + x.s.joinOnly + " left the join page without joining" : "") + ")").join(" · ") : null,
         bounced ? "Join page, never joined: " + bounced + (bounced === 1 ? " phone" : " phones") + ", at Tables opened in the last two days" : null,
         "Problem reports and messages: " + newReps.length + " new, " + open + " open" + (newSpam ? " (and " + newSpam + " spam caught: Reports, Show Spam)" : ""),
@@ -820,6 +892,22 @@ export class Registry {
       if (v && v.room === code) await this.storage.put("pass:" + r.pass, { ...v, expires: +b.expires || v.expires });
       return json({ ok: true });
     }
+    // a game reached its end (GameState endWatch): when, for the morning-after survey (/survey-run)
+    if (url.pathname === "/room-ended") {
+      const code = String(b.room || ""), r = await this.storage.get("room:" + code);
+      if (r && +b.at > 0) await this.storage.put("room:" + code, { ...r, ended: +b.at });
+      return json({ ok: true });
+    }
+    // a finished game nobody touched for END_CLOSE_HOURS closed its Table (GameState endClose): it closes here too, so the
+    // admin, the reminders and the booking agree. Neither the day-old reminder nor the closed-unplayed email is sent for it.
+    if (url.pathname === "/room-closed") {
+      const code = String(b.room || ""), r = await this.storage.get("room:" + code); if (!r) return json({ error: "No such room" }, 404);
+      const at = +b.at || Date.now();
+      await this.storage.put("room:" + code, { ...r, expires: Math.min(r.expires || at, at), endClosed: at, ...(r.reminded ? {} : { reminded: at, remindSkip: "finished" }), ...(r.closedMailed || r.closedSkip ? {} : { closedSkip: "played" }) });
+      const v = r.pass && r.pass !== "MASTER" ? await this.storage.get("pass:" + r.pass) : null;
+      if (v && v.room === code && !(v.expires < at)) await this.storage.put("pass:" + r.pass, { ...v, expires: at });
+      return json({ ok: true });
+    }
     // the admin's room page: the Registry's side of a Table (its clock, the day-old reminder, more time, what's kept)
     if (url.pathname === "/room-info") {
       const code = String(b.room || "").toUpperCase(), r = isRoom(code) && (await this.storage.get("room:" + code));
@@ -832,10 +920,22 @@ export class Registry {
         closed: c ? { sent: c.sent, asked: c.asked ? { t: c.asked.t, until: c.asked.until, report: c.asked.report, given: c.asked.given || null } : null } : null });
     }
     // the players' ratings on the end screen (GameState, after each): how many and the average, for the admin and the digest
+    // and each player's answer to the question after it (comment: {r, t, at, n}: the rating, what they typed, when, how many
+    // played), kept on the room as comments (the newest 50; once each, whatever is sent again). No names ever reach here.
     if (url.pathname === "/room-rated") {
       const code = String(b.room || ""), r = await this.storage.get("room:" + code);
       if (r && +b.rated > 0) await this.storage.put("room:" + code, { ...r, rated: Math.round(+b.rated), rating: Math.round(+b.rating * 10) / 10, ratedAt: Date.now() });
+      const c = b.comment && typeof b.comment === "object" ? { r: Math.round(+b.comment.r), t: clip(String(b.comment.t || "").replace(/\s+/g, " ").trim(), 280), at: +b.comment.at || Date.now(), n: Math.max(0, Math.round(+b.comment.n || 0)) } : null;
+      if (r && c && c.t && c.r >= 1 && c.r <= 5) {
+        const cur = (await this.storage.get("room:" + code)) || r, list = Array.isArray(cur.comments) ? cur.comments : [];
+        if (!list.some((x) => x.at === c.at && x.t === c.t)) await this.storage.put("room:" + code, { ...cur, comments: [...list, c].slice(-50), commentAt: Date.now() });
+      }
       return json({ ok: true });
+    }
+    // the end screen's answers, from every room, newest first, for the admin's Feedback tab: no names, no addresses
+    if (url.pathname === "/comments") {
+      const rows = []; for (const [k, v] of await this.storage.list({ prefix: "room:" })) for (const c of v.comments || []) rows.push({ room: k.slice(5), r: c.r, t: c.t, at: c.at, n: c.n, ...(v.pass === "MASTER" || (!v.pass && !v.tier) ? { test: true } : {}) });
+      return json({ comments: rows.sort((a, c) => c.at - a.at).slice(0, 2000) });
     }
     // a room deleted KEEP_DAYS after it closed (GameState alarm): its summary stays with it here, for the admin
     if (url.pathname === "/room-summary") {
@@ -1008,22 +1108,33 @@ export class Registry {
     if (url.pathname === "/survey-send") {
       const key = passKey(b.pass || ""), v = key && (await this.storage.get("pass:" + key));
       if (!v) return json({ error: "No such pass" }, 404);
-      if (v.revoked || v.pending) return json({ error: v.revoked ? "That code is cancelled." : "That code hasn’t been paid for." }, 409);
-      if (v.noMail) return json({ error: "They asked not to get feedback emails when they booked." }, 409);
-      const to = (String(b.to || "").trim() || String(v.email || (/@/.test(String(v.note || "")) ? v.note : "")).trim()).slice(0, 200);
-      if (!to) return json({ error: "There’s no email address on this code. Type one in." }, 400);
-      if (!/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(to)) return json({ error: "That isn’t an email address." }, 400);
-      if (!this.env.MAIL) return json({ error: "Email isn’t set up (no MAIL binding)." }, 503);
-      if (await this.storage.get("svoff:" + to.toLowerCase())) return json({ error: to + " asked not to get feedback emails." }, 409);
-      const old = v.survey && (await this.storage.get("survey:" + v.survey));
-      if (old && old.answered) return json({ error: "They’ve already answered" + (old.code ? " (their code is " + old.code + ")" : "") + "." }, 409);
-      const token = old ? old.token : newToken(), sent = Date.now();
-      try { await sendFeedbackMail(this.env, to, surveyEmail({ token, host: this.env.SITE_HOST || "thebetrayal.co.uk" })); }
-      catch (e) { logErr(this.env, { src: "mail", msg: "The survey email didn’t send: " + clip((e && e.message) || e, 240), pass: shownPass(key) }); return json({ error: "It didn’t send. The error log says why." }, 502); }
-      await this.storage.put({ ["survey:" + token]: { ...(old || { token, pass: key, room: v.room || null }), email: to, sent, sends: ((old && old.sends) || 0) + 1 },
-        ["pass:" + key]: { ...(await this.storage.get("pass:" + key)), survey: token, surveyed: sent } });
-      return json({ ok: true, to });
+      const r = await this.sendSurvey(key, v, String(b.to || "").trim());
+      return r.error ? json({ error: r.error }, r.status) : json({ ok: true, to: r.to });
     }
+    // the same survey by itself (the hourly schedule): a website Table whose game finished, once, after 9:00 UK time on
+    // the day after it ended. Not for the app's rooms, practice or test rooms, nor a booking the admin already surveyed.
+    // AUTO_SURVEY=0 turns it off. The room keeps autoSurvey (when) or autoSurveySkip (why not), and autoSurveyTries.
+    if (url.pathname === "/survey-run") return queued(this.locks, "survey-run", async () => {
+      const now = Date.now(), out = { sent: 0, skipped: 0, failed: 0 };
+      if (/^(0|off|false|no)$/i.test(String(this.env.AUTO_SURVEY ?? "").trim())) return json({ ...out, off: true });
+      if (!this.env.MAIL) return json({ ...out, noMail: true }); // (staging and previews: nothing marked, nothing tried)
+      for (const [k, r] of await this.storage.list({ prefix: "room:" })) {
+        if (r.autoSurvey || r.autoSurveySkip || !r.ended || !r.pass || r.pass === "MASTER" || r.practice || r.tier) continue;
+        if (now - r.ended > 14 * 86400000 || !surveyDue(r.ended, now)) continue; // (after 9:00 UK time, the day after it ended)
+        const code = k.slice(5), v = await this.storage.get("pass:" + r.pass);
+        const why = !v ? "no booking" : v.pool === "app" || v.source === "appstore" || v.apple ? "app" : v.revoked ? "cancelled" : v.pending ? "unpaid"
+          : v.source === "stripe" && !v.paid ? "unpaid" : v.survey || v.surveyed ? "already surveyed" : v.noMail ? "asked for none" : "";
+        if (why) { await this.storage.put(k, { ...r, autoSurveySkip: why }); out.skipped++; continue; }
+        const s = await this.sendSurvey(r.pass, v, "", code);
+        if (s.ok) { await this.storage.put(k, { ...(await this.storage.get(k)), autoSurvey: now }); out.sent++; continue; }
+        if (s.status === 502 || s.status === 503) { // the email didn't go: tried again the next hour, three times in all
+          const tries = (r.autoSurveyTries || 0) + 1;
+          await this.storage.put(k, { ...r, autoSurveyTries: tries, ...(tries >= 3 ? { autoSurveySkip: "mail failed" } : {}) }); out.failed++; continue;
+        }
+        await this.storage.put(k, { ...r, autoSurveySkip: s.status === 400 ? "no email" : s.error.replace(/\.$/, "") }); out.skipped++; // no address, asked to stop, answered
+      }
+      return json(out);
+    });
     if (url.pathname === "/surveys") {
       const rows = [...(await this.storage.list({ prefix: "survey:" })).values()].map(({ token, ...x }) => ({ ...x, pass: shownPass(x.pass) }));
       return json({ surveys: rows.sort((a, c) => (c.answered || c.sent) - (a.answered || a.sent)) });
@@ -1425,7 +1536,7 @@ function sampleEmails(env) {
     one("Need more time?", "A day after their game starts, if it isn’t over (once per Table)", true, reminderEmail({ token, host, room, expires: at(1, 20, 30) })),
     one("More time given", "When you tap Give it on their request (More time, or a reset)", false, givenEmail({ host, room, expires: at(5, 23, 59) })),
     one("Your Table has closed", "Within an hour of a Table closing, if its game never started (once per Table)", true, closedEmail({ token, host, room, expires: at(-1, 19, 45) })),
-    one("Feedback survey", "When you tap Survey on their booking code, after their game", false, surveyEmail({ token, host })),
+    one("Feedback survey", "The morning after their game ends (from 9:00 UK time, once per booking, unless they said no when booking; AUTO_SURVEY=0 turns it off), or when you tap Survey on their booking code", true, surveyEmail({ token, host })),
     one("Their 30% off code", "As soon as they answer the survey", true, thanksEmail({ code: "THANKS-7KQ2MX", until: at(180, 12, 0), host })),
     one("Apology with a free game", "When you tap Apologise on their booking code", false, apologyEmail({ code: "OATH-PZ4D-9NWE", host })),
   ];
@@ -1442,6 +1553,10 @@ function spamWhy(b) {
 // an error's kind, for grouping and muting: its message (or where), with the numbers in it taken out
 const errKey = (e) => clip(String(e.msg || e.where || "?").replace(/\d+/g, "#"), 120);
 const extOf = (b) => /^[a-z2-9]{24}$/.test(String(b.t || "")) ? "ext:" + b.t : null;
+// the morning-after survey's moment: 9:00 UK time or later, on a later UK day than the game ended (never in the night)
+const ukDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "Europe/London" }); // YYYY-MM-DD
+const ukHour = (t) => +new Intl.DateTimeFormat("en-GB", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/London" }).format(new Date(t));
+const surveyDue = (ended, now) => ukDay(now) > ukDay(ended) && ukHour(now) >= 9;
 const surveyOf = (b) => /^[a-z2-9]{24}$/.test(String(b.t || "")) ? "survey:" + b.t : null;
 // A checkout counts as paid when Stripe took the money, or when a discount made it free (no_payment_required)
 const settled = (s) => !!s && (s.payment_status === "paid" || s.payment_status === "no_payment_required");
@@ -1571,8 +1686,12 @@ export default {
   // every morning (wrangler.toml [triggers]): sales from adverts sent to Google Ads, then the last 24 hours' sales, Tables,
   // reports and errors, by email to ALERT_TO; and the pages changed since IndexNow last took them
   async scheduled(event, env, ctx) {
-    // every hour (the second cron): the day-old reminders (/remind-run); the rest is the morning's
-    if (event && event.cron === "0 * * * *") return ctx.waitUntil(call(env, "/remind-run", {}).catch((e) => logErr(env, { src: "server", where: "reminders", msg: clip(e && e.message || e, 300) })));
+    // every hour (the second cron): the day-old reminders (/remind-run); the rest is the morning's,
+    // and the morning-after feedback survey (/survey-run), each on its own so one failing doesn't stop the other
+    if (event && event.cron === "0 * * * *") {
+      ctx.waitUntil(call(env, "/remind-run", {}).catch((e) => logErr(env, { src: "server", where: "reminders", msg: clip(e && e.message || e, 300) })));
+      return ctx.waitUntil(call(env, "/survey-run", {}).catch((e) => logErr(env, { src: "server", where: "surveys", msg: clip(e && e.message || e, 300) })));
+    }
     ctx.waitUntil((async () => { await call(env, "/upload-run", {}).catch(() => {}); const d = await (await call(env, "/digest")).json(); await alertMail(env, d.subject, d.body + "\n\nhttps://" + (env.SITE_HOST || "thebetrayal.co.uk") + "/admin"); })()
       .catch((e) => logErr(env, { src: "server", where: "morning summary", msg: clip(e && e.message || e, 300) })));
     ctx.waitUntil((async () => { const { day } = await (await call(env, "/indexnow-day")).json(); const r = await indexNow(env, Date.now(), day); await call(env, "/indexnow-day", { day: r.through }); })().catch((e) => logErr(env, { src: "server", where: "IndexNow", msg: clip(e && e.message || e, 300) })));
@@ -1830,6 +1949,7 @@ async function route(req, env) {
       if (p === "/api/admin/uploads") return req.method === "POST" ? call(env, "/upload-run", await req.json().catch(() => ({}))) : call(env, "/uploads");
       if (p === "/api/admin/apology" && req.method === "POST") return call(env, "/apology", await req.json().catch(() => ({})));
       if (p === "/api/admin/surveys") return registry(env).fetch("https://registry/surveys");
+      if (p === "/api/admin/comments") return registry(env).fetch("https://registry/comments");
       if (p === "/api/admin/extend" && req.method === "POST") return call(env, "/extend", await req.json().catch(() => ({})));
       if (p === "/api/admin/setemail" && req.method === "POST") return call(env, "/setemail", await req.json().catch(() => ({})));
       if (p === "/api/admin/delete" && req.method === "POST") return call(env, "/delete", await req.json().catch(() => ({})));

@@ -277,6 +277,19 @@ check("…and unmuting brings it back", s === 200 && !j.muted.length && /IndexNo
   check("backup: every code, room and report, without the error log, snapshots or limits; for the admin only", s9 === 200 && j9.keys === ks.length && ks.some((k) => k.startsWith("pass:")) && ks.some((k) => k.startsWith("room:")) && ks.some((k) => k.startsWith("rep:")) && !ks.some((k) => /^(err:|hook:|repx:|limits$)/.test(k)) && (await W("/api/admin/export")).status === 401, [s9, ks.length]);
 }
 
+// a Table that closed by itself two hours after its finished game (GameState endClose, /room-closed): no day-old
+// reminder, and no "closed before the game" email, though it's a day old and (to the summary) never set up
+{
+  const before = sent.length;
+  const KA = await pass("OATH-ACLS-2345", { email: "autoclosed@example.com", room: "ACLOSA", expires: now + 23 * H }); await room("ACLOSA", { pass: KA, started: now - 25 * H });
+  const KB = await pass("OATH-ACLS-2346", { email: "autoclosed2@example.com", room: "ACLOSB", expires: now + 2 * H }); await room("ACLOSB", { pass: KB, created: now - 30 * H, expires: now + 2 * H });
+  for (const [code, at] of [["ACLOSA", now - 60000], ["ACLOSB", now - 3 * H]]) await reg.fetch(new Request("https://registry/room-closed", { method: "POST", body: JSON.stringify({ room: code, at }) }));
+  const a = await reg.storage.get("room:ACLOSA"), pa = await reg.storage.get("pass:" + KA);
+  check("closed by itself: the Table and its booking close now in the Registry (so the admin and the reminders agree)", a.expires === now - 60000 && a.endClosed === now - 60000 && pa.expires === now - 60000, [a, pa]);
+  await run();
+  check("…and gets neither the day-old reminder nor the closed-before-the-game email", !sent.slice(before).some((m) => /autoclosed/.test(m.to)), sent.slice(before).map((m) => m.to));
+}
+
 // the email's closing time, in UK time
 const e = reminderEmail({ token: "abcdefghjkmnpqrstuvwxyz2", host: "thebetrayal.co.uk", room: "33M56V", expires: Date.parse("2026-07-10T09:05:00Z") });
 check("the email gives the closing time in UK time (summer)", e.subject === "Your Table closes at 10:05 on Friday 10 July", e.subject);

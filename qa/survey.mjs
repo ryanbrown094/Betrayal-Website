@@ -172,5 +172,74 @@ check("the morning summary counts feedback sent and answered", /Feedback: 6 surv
   check("…but not a cancelled code that was never paid for", (await A("apology", { pass: "OATH-QRST-VWXY" }))[0] === 409);
 }
 
+// the same survey by itself, the morning after a website Table's game ended (the hourly schedule, /survey-run)
+{
+  const realNow = Date.now, at = (iso) => Date.parse(iso);
+  const mk = (extra) => { const r2 = new Registry({ storage: store() }, { GAME, MAIL, SITE_HOST: "thebetrayal.co.uk", ALERT_TO: "info@thebetrayal.co.uk", ...extra }); return r2; };
+  const R2 = mk({}), run = async (reg2, nowIso) => { Date.now = () => at(nowIso); try { return await (await reg2.fetch(new Request("https://registry/survey-run", { method: "POST", body: "{}" }))).json(); } finally { Date.now = realNow; } };
+  const ended = at("2026-12-01T22:00:00Z"), put = (k, v) => R2.storage.put(k, v);
+  const P = (code, v) => put("pass:" + passKey(code), { created: ended - 86400e3, source: "stripe", paid: ended - 86400e3, ...v });
+  const Rm = (code, v) => put("room:" + code, { created: ended - 5 * 3600e3, started: ended - 4 * 3600e3, expires: ended + 44 * 3600e3, ended, ...v });
+  await P("OATH-AAAA-BBBB", { email: "paid@example.com", room: "AUTOAA" }); await Rm("AUTOAA", { pass: passKey("OATH-AAAA-BBBB") });
+  await P("OATH-AAAA-CCCC", { source: "admin", paid: undefined, email: "free@example.com", room: "AUTOBB" }); await Rm("AUTOBB", { pass: passKey("OATH-AAAA-CCCC") });
+  await P("OATH-AAAA-DDDD", { source: "admin", paid: undefined, room: "AUTOCC" }); await Rm("AUTOCC", { pass: passKey("OATH-AAAA-DDDD") });
+  await Rm("AUTODD", { pass: "MASTER" });
+  await P("OATH-AAAA-EEEE", { source: "appstore", pool: "app", kind: "night", apple: { txn: "1" }, email: "app@example.com", room: "AUTOEE" }); await Rm("AUTOEE", { pass: passKey("OATH-AAAA-EEEE"), tier: "night" });
+  await Rm("AUTOFF", { pass: null, tier: "free" }); await Rm("AUTOGG", { pass: null, tier: "free", practice: true });
+  await P("OATH-AAAA-FFFF", { email: "asked@example.com", room: "AUTOHH", survey: "x".repeat(24), surveyed: ended + 3600e3 }); await Rm("AUTOHH", { pass: passKey("OATH-AAAA-FFFF") });
+  await P("OATH-AAAA-GGGG", { email: "nomail@example.com", noMail: true, room: "AUTOJJ" }); await Rm("AUTOJJ", { pass: passKey("OATH-AAAA-GGGG") });
+  await P("OATH-AAAA-HHHH", { email: "playing@example.com", room: "AUTOKK" }); await Rm("AUTOKK", { pass: passKey("OATH-AAAA-HHHH"), ended: undefined });
+  await P("OATH-AAAA-JJJJ", { email: "late@example.com", room: "AUTOLL" }); await Rm("AUTOLL", { pass: passKey("OATH-AAAA-JJJJ"), ended: at("2026-12-02T02:00:00Z") });
+  const before = sent.length;
+  let a = await run(R2, "2026-12-01T23:30:00Z");
+  check("the morning-after survey: none the same night", a.sent === 0 && sent.length === before, a);
+  a = await run(R2, "2026-12-02T08:30:00Z");
+  check("…none before 9:00 UK time the next day", a.sent === 0 && sent.length === before, a);
+  a = await run(R2, "2026-12-02T09:05:00Z");
+  const auto = sent.slice(before), to = auto.map((m) => m.to).sort();
+  check("…after 9:00: one each to a paid Table's buyer and a free code's, the survey with its one-use 30% offer", a.sent === 2 && JSON.stringify(to) === '["free@example.com","paid@example.com"]' && auto.every((m) => /How was your game/.test(m.subject) && tokenOf(m)), [a, to]);
+  check("…not for a game that ended after midnight (that's tomorrow), one still going, a code with no address, a test room, the app's rooms or practice, a booking the admin surveyed, or one that said no",
+    !/late|playing|app@|asked|nomail/.test(to.join()) && (await R2.storage.get("room:AUTOCC")).autoSurveySkip === "no email" && (await R2.storage.get("room:AUTOEE")).autoSurveySkip === undefined
+    && (await R2.storage.get("room:AUTOHH")).autoSurveySkip === "already surveyed" && (await R2.storage.get("room:AUTOJJ")).autoSurveySkip === "asked for none", [a, to]);
+  const ra = await R2.storage.get("room:AUTOAA"), pa = await R2.storage.get("pass:" + passKey("OATH-AAAA-BBBB")), sv = await R2.storage.get("survey:" + tokenOf(auto.find((m) => m.to === "paid@example.com")));
+  check("…recorded as the admin's Survey is (the booking's survey and surveyed, the survey's own record), marked as sent by itself", ra.autoSurvey === at("2026-12-02T09:05:00Z") && pa.survey === sv.token && pa.surveyed === ra.autoSurvey && sv.auto && sv.room === "AUTOAA" && sv.email === "paid@example.com" && sv.sends === 1, [ra, pa, sv]);
+  a = await run(R2, "2026-12-02T10:05:00Z");
+  check("…never twice", a.sent === 0 && sent.length === before + 2, a);
+  const a2 = await run(R2, "2026-12-03T09:05:00Z");
+  check("…and the game that ended after midnight gets its own the morning after that, and nobody else again", a2.sent === 1 && sent.length === before + 3 && sent.at(-1).to === "late@example.com", a2);
+  // a booking the admin surveyed by hand first: skipped (above); British Summer Time; the switch; a refused send
+  const R3 = mk({}), e3 = at("2026-07-01T20:00:00Z");
+  await R3.storage.put("pass:" + passKey("OATH-BBBB-CCCC"), { created: e3, source: "stripe", paid: e3, email: "summer@example.com", room: "SUMMER" });
+  await R3.storage.put("room:SUMMER", { pass: passKey("OATH-BBBB-CCCC"), created: e3, expires: e3 + 40 * 3600e3, ended: e3 });
+  a = await run(R3, "2026-07-02T07:55:00Z");
+  check("…in summer, 9:00 UK time is 8:00 UTC: not at 7:55 UTC", a.sent === 0, a);
+  a = await run(R3, "2026-07-02T08:05:00Z");
+  check("…but at 8:05 UTC", a.sent === 1 && sent.at(-1).to === "summer@example.com", a);
+  const R4 = mk({ AUTO_SURVEY: "0" });
+  await R4.storage.put("pass:" + passKey("OATH-CCCC-DDDD"), { created: ended, source: "stripe", paid: ended, email: "off@example.com", room: "OFFOFF" });
+  await R4.storage.put("room:OFFOFF", { pass: passKey("OATH-CCCC-DDDD"), created: ended, expires: ended + 40 * 3600e3, ended });
+  a = await run(R4, "2026-12-02T09:05:00Z");
+  check("AUTO_SURVEY=0 turns it off", a.off === true && a.sent === 0 && !sent.some((m) => m.to === "off@example.com"), a);
+  const R5 = mk({});
+  await R5.storage.put("pass:" + passKey("OATH-DDDD-EEEE"), { created: ended, source: "stripe", paid: ended, email: "retry@example.com", room: "RETRYS" });
+  await R5.storage.put("room:RETRYS", { pass: passKey("OATH-DDDD-EEEE"), created: ended, expires: ended + 40 * 3600e3, ended });
+  mailFail = true; const f1 = await run(R5, "2026-12-02T09:05:00Z"), f2 = await run(R5, "2026-12-02T10:05:00Z"), f3 = await run(R5, "2026-12-02T11:05:00Z"); mailFail = false; const f4 = await run(R5, "2026-12-02T12:05:00Z");
+  check("a refused send is tried again the next hour, three times in all, then given up", f1.failed === 1 && f2.failed === 1 && f3.failed === 1 && f4.sent === 0 && (await R5.storage.get("room:RETRYS")).autoSurveySkip === "mail failed" && !(await R5.storage.get("pass:" + passKey("OATH-DDDD-EEEE"))).surveyed, [f1, f2, f3, f4]);
+  // the hourly schedule runs it (and the morning's doesn't)
+  const R6 = mk({}), REG6 = { idFromName: () => 1, get: () => ({ fetch: (u, i) => R6.fetch(new Request(u, i)) }) };
+  await R6.storage.put("pass:" + passKey("OATH-EEEE-FFFF"), { created: 1, source: "stripe", paid: 1, email: "cron@example.com", room: "CRONRM" });
+  await R6.storage.put("room:CRONRM", { pass: passKey("OATH-EEEE-FFFF"), created: 1, expires: ended + 3600e3, ended });
+  let waits = []; Date.now = () => at("2026-12-02T07:00:00Z");
+  try { await worker.scheduled({ cron: "0 7 * * *" }, { ...env, REGISTRY: REG6, MAIL, ASSETS: { fetch: async () => new Response("") } }, { waitUntil: (w) => waits.push(w) }); await Promise.all(waits); } finally { Date.now = realNow; }
+  check("the morning's schedule doesn't send it", !sent.some((m) => m.to === "cron@example.com"));
+  waits = []; Date.now = () => at("2026-12-02T10:00:00Z");
+  try { await worker.scheduled({ cron: "0 * * * *" }, { ...env, REGISTRY: REG6, MAIL }, { waitUntil: (w) => waits.push(w) }); await Promise.all(waits); } finally { Date.now = realNow; }
+  check("…the hourly one does", sent.filter((m) => m.to === "cron@example.com" && /How was your game/.test(m.subject)).length === 1, sent.filter((m) => m.to === "cron@example.com").map((m) => m.subject));
+  // and the admin's Emails tab says it's sent by itself
+  const [, em] = await A("emails");
+  const fe = em.emails.find((m) => m.name === "Feedback survey");
+  check("the Emails tab: the survey, sent by itself the morning after the game", fe && fe.auto === true && /morning after/.test(fe.when), fe && fe.when);
+}
+
 console.log(ok ? "RESULT: CLEAN" : "RESULT: FAILED");
 process.exit(ok ? 0 : 1);

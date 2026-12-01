@@ -169,6 +169,7 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   await ev("tv", [["view", "tv lobby"]]);
   const live = await (await req(DO, "GET", "/_admin/summary")).json();
   check("a room's summary: Modern, 3 players, still in the lobby, 1 of 4 screens opened the join page and never joined", live.mode === "modern" && live.players === 3 && live.phase === "lobby" && live.joinOnly === 1 && live.devices === 4 && !live.done, live);
+  mem.set("meta", { ...mem.get("meta"), expires: Date.now() - 8 * 86400e3 }); // (closed more than KEEP_DAYS ago: its deletion is due)
   await DO.alarm();
   const sent = told.find(([p]) => p === "/room-summary");
   check("…sent to the Registry when the room is deleted, with nobody's name in it", sent && sent[1].room === "SUMMRY" && sent[1].summary.players === 3 && !/Annabel|Benedict|Cat"/.test(JSON.stringify(sent[1])) && mem.size === 0, sent);
@@ -445,6 +446,116 @@ const PIN = "4821", game = { hostPin: PIN, gid: "g", ver: 1, v: 8, phase: "lobby
   Object.assign(st().night, { picks: {}, slept: {}, mode: "convert", target: null, answer: null });
   await pick("Bo");
   check("…and so does a page from the offer's build (" + NEEDS.offer.page + ") on", st().night.target === pl("Bo").id, st().night);
+}
+// the end: the question after the rating goes to the Registry with its rating and the table's size, never a name; and a
+// finished game nobody touches for END_CLOSE_HOURS closes its Table by itself (an alarm, pushed back by each action)
+{
+  const told = [], alarms = [], REG = { idFromName: () => 1, get: () => ({ fetch: async (u, i) => { told.push([new URL(u).pathname, JSON.parse(i.body)]); return new Response("{}"); } }) };
+  const room = async (code, env = {}) => {
+    const mem = new Map(), st = { ...store(mem), async setAlarm(t) { alarms.push([code, t]); mem.set("#alarm", t); } };
+    const DO = new GameState({ storage: st }, { BUILD: "1", REGISTRY: REG, KEEP_DAYS: "7", ...env });
+    await DO.fetch(new Request("http://x/_init", { method: "POST", body: JSON.stringify({ room: code, expires: Date.now() + 48 * 3600e3 }) }));
+    return { mem, DO };
+  };
+  const names = ["Annabel", "Benedict", "Cat", "Dora", "Ed", "Fen", "Gus", "Hal"];
+  const modern = async (code, env) => {
+    const r = await room(code, env), tok = {};
+    tok.Annabel = (await (await req(r.DO, "POST", "/api/m/create", {}, { name: "Annabel" })).json()).tok;
+    for (const n of names.slice(1)) tok[n] = (await (await req(r.DO, "POST", "/api/m/join", {}, { name: n })).json()).tok;
+    const act = (who, b) => req(r.DO, "POST", "/api/m/act", { "X-Tok": tok[who] }, b);
+    const poll = (who) => req(r.DO, "GET", "/api/m", who ? { "X-Tok": tok[who] } : {});
+    return { ...r, tok, act, poll };
+  };
+  const H2 = 2 * 3600e3, near = (a, b) => Math.abs(a - b) < 3000;
+  const g = await modern("ENDRM1");
+  await g.act("Annabel", { a: "start" }); await g.act("Annabel", { a: "tool", v: "deal" }); await g.act("Annabel", { a: "tool", v: "begin" });
+  for (let i = 0; i < 3; i++) await g.poll("Cat");
+  check("auto-close: nothing is set in the lobby or mid-game", !g.mem.get("meta").endClose && !told.some(([p]) => p === "/room-ended"), g.mem.get("meta"));
+  check("…and the room's one alarm is still its deletion (KEEP_DAYS after it closes)", near(g.mem.get("#alarm"), g.mem.get("meta").expires + 7 * 86400e3));
+  await g.act("Annabel", { a: "tool", v: "end" }); const tEnd = Date.now();
+  let m = g.mem.get("meta");
+  check("the game reaches its end: the close is set two hours on, as the room's alarm, and the Registry is told when it ended", g.DO.mstate.phase === "end" && near(m.endClose, tEnd + H2) && g.mem.get("#alarm") === m.endClose
+    && told.some(([p, b]) => p === "/room-ended" && b.room === "ENDRM1" && near(b.at, tEnd)), [m, told.map(([p]) => p)]);
+  // a phone left open: polls, its device trail and the TV don't count
+  m.endClose -= 3600e3; g.mem.set("meta", m); const was = m.endClose;
+  for (let i = 0; i < 3; i++) { await g.poll("Cat"); await g.poll(); }
+  await req(g.DO, "POST", "/api/events", {}, { device: "d1", events: [{ t: Date.now(), k: "view", m: "end" }] });
+  check("…a phone or the TV merely open (polls, the device trail) doesn't push it back", g.mem.get("meta").endClose === was);
+  const rated = await g.act("Cat", { a: "rate", v: 5 });
+  check("…a player's tap (a rating) pushes it back to two hours from then", rated.status === 200 && near(g.mem.get("meta").endClose, Date.now() + H2) && g.mem.get("#alarm") === g.mem.get("meta").endClose);
+  told.length = 0;
+  const said = await g.act("Cat", { a: "comment", v: "The <script>alert(1)</script> vote!\nBrilliant" });
+  const sent = told.find(([p]) => p === "/room-rated");
+  check("the question after the rating: sent to the Registry with its rating and the table's size, no name", said.status === 200 && sent && sent[1].room === "ENDRM1" && sent[1].comment.r === 5 && sent[1].comment.n === 8
+    && sent[1].comment.t === "The <script>alert(1)</script> vote! Brilliant" && !names.some((n) => JSON.stringify(sent[1]).includes(n)), sent);
+  told.length = 0; await g.act("Dora", { a: "rate", v: 2 }); await g.act("Dora", { a: "comment", v: "" });
+  check("…a Skip sends nothing", !told.some(([p, b]) => p === "/room-rated" && b.comment));
+  check("…a second answer is refused (409)", (await g.act("Cat", { a: "comment", v: "more" })).status === 409);
+  const pushed = g.mem.get("meta").endClose; await g.act("Ed", { a: "nonsense" });
+  check("…a refused tap doesn't push it back", g.mem.get("meta").endClose === pushed);
+  // the alarm before its time (pushed back since): it sets itself again, and closes nothing
+  await g.DO.alarm();
+  check("an alarm that comes before the close (pushed back since it was set) sets itself again and closes nothing", g.mem.get("meta").expires > Date.now() && g.mem.get("#alarm") === g.mem.get("meta").endClose && g.mem.size > 3);
+  // two hours on with nobody tapping: closed, as expiry closes it
+  m = g.mem.get("meta"); m.endClose = Date.now() - 1; g.mem.set("meta", m); told.length = 0;
+  await g.DO.alarm(); const tClose = Date.now(); m = g.mem.get("meta");
+  check("two hours with nobody tapping: the alarm closes the Table now (expires), keeps the game, and sets its deletion KEEP_DAYS on", near(m.expires, tClose) && m.endClosed && !m.endClose && g.mem.get("modern") && near(g.mem.get("#alarm"), m.expires + 7 * 86400e3), m);
+  check("…the Registry is told, so the admin, reminders and booking agree", told.some(([p, b]) => p === "/room-closed" && b.room === "ENDRM1" && near(b.at, tClose)), told);
+  await nap0(); const after = await g.act("Cat", { a: "rate", v: 3 }), pv = await (await g.poll("Cat")).json(), tv = await (await g.poll()).json();
+  check("…a tap then gets 423, and the phones and the TV are told the Table has closed", after.status === 423 && pv.room.expired === true && tv.room.expired === true, [after.status, pv.room, tv.room]);
+  check("…and nothing re-arms it", (await g.poll("Cat")) && !g.mem.get("meta").endClose);
+  // an extension (the admin's Extend) reopens it: it stays open to the new time
+  await req(g.DO, "POST", "/_extend", {}, { expires: Date.now() + 24 * 3600e3 }); await g.poll("Cat"); await g.act("Cat", { a: "rate", v: 4 });
+  check("an extension after it closed: it stays open to its new time (no close set again)", g.mem.get("meta").expires > Date.now() + 23 * 3600e3 && !g.mem.get("meta").endClose && g.mem.get("meta").endHold);
+
+  // Play again: back in the lobby, nothing set; and END_CLOSE_HOURS
+  const g2 = await modern("ENDRM2", { END_CLOSE_HOURS: "0.5" });
+  await g2.act("Annabel", { a: "start" }); await g2.act("Annabel", { a: "tool", v: "deal" }); await g2.act("Annabel", { a: "tool", v: "begin" }); await g2.act("Annabel", { a: "tool", v: "end" });
+  check("END_CLOSE_HOURS sets how long (half an hour here)", near(g2.mem.get("meta").endClose, Date.now() + 1800e3));
+  await g2.act("Annabel", { a: "again" });
+  check("Play again: the lobby clears the close, and the alarm is the deletion again", g2.DO.mstate.phase === "lobby" && !g2.mem.get("meta").endClose && near(g2.mem.get("#alarm"), g2.mem.get("meta").expires + 7 * 86400e3));
+  const m2 = g2.mem.get("meta"); m2.endClose = Date.now() - 1; g2.mem.set("meta", { ...m2, endClose: undefined }); await g2.DO.alarm();
+  check("…and an alarm then (a stale one) neither closes nor deletes a Table in its lobby", g2.mem.get("meta") && g2.mem.get("meta").expires > Date.now() + 40 * 3600e3);
+
+  // Classic: its final screen
+  const c = await room("ENDRM3"), cput = (st) => req(c.DO, "PUT", "/api/state", { "X-Pin": PIN }, { state: st });
+  await cput({ ...game, gid: "C", ver: 1 }); await cput({ ...game, gid: "C", ver: 2, phase: "day" });
+  check("Classic: nothing set before its final screen", !c.mem.get("meta").endClose);
+  await cput({ ...game, gid: "C", ver: 3, phase: "final", winner: "candles" });
+  check("…its final screen sets the close", near(c.mem.get("meta").endClose, Date.now() + H2) && c.mem.get("#alarm") === c.mem.get("meta").endClose);
+  const cm = c.mem.get("meta"); cm.endClose -= 3600e3; c.mem.set("meta", cm);
+  await req(c.DO, "GET", "/api/state"); await req(c.DO, "GET", "/api/state", { "X-Pin": PIN });
+  check("…the TV's and Keeper's polls don't push it back", c.mem.get("meta").endClose === cm.endClose);
+  await cput({ ...game, gid: "C", ver: 4, phase: "final", winner: "candles", awardShown: 1 });
+  check("…a Keeper's save does", near(c.mem.get("meta").endClose, Date.now() + H2));
+  const cm2 = c.mem.get("meta"); cm2.endClose = Date.now() - 1; c.mem.set("meta", cm2); await c.DO.alarm(); await nap0();
+  check("…and two quiet hours close it: a save then gets 423", (await cput({ ...game, gid: "C", ver: 5, phase: "final", winner: "candles" })).status === 423);
+}
+// the Registry's side: comments listed newest first (no names or emails), in the morning summary; a Table closed by
+// itself closes there too, with no reminder and no closed-unplayed email
+{
+  const mem = new Map(), REGM = new Registry({ storage: store(mem) }, { GAME: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("{}") }) } }), R = async (path, b) => (await REGM.fetch(new Request("https://registry" + path, { method: "POST", body: JSON.stringify(b || {}) }))).json();
+  const t = Date.now();
+  mem.set("pass:ABCDEFGH", { created: t - 30 * 3600e3, source: "stripe", paid: t - 30 * 3600e3, email: "buyer@example.com", room: "ROOMAA", expires: t + 20 * 3600e3 });
+  mem.set("room:ROOMAA", { pass: "ABCDEFGH", created: t - 30 * 3600e3, started: t - 28 * 3600e3, expires: t + 20 * 3600e3 });
+  mem.set("room:ROOMBB", { pass: "MASTER", created: t - 3600e3, expires: t + 47 * 3600e3 });
+  await R("/room-rated", { room: "ROOMAA", rated: 2, rating: 4.5, comment: { r: 5, t: "The <b>vote</b> & the night", at: t - 5000, n: 9 } });
+  await R("/room-rated", { room: "ROOMAA", comment: { r: 5, t: "The <b>vote</b> & the night", at: t - 5000, n: 9 } });
+  await R("/room-rated", { room: "ROOMBB", comment: { r: 2, t: "Too long", at: t - 1000, n: 12 } });
+  await R("/room-rated", { room: "ROOMBB", comment: { r: 9, t: "bad rating", at: t - 900, n: 12 } });
+  const list = (await R("/comments")).comments;
+  check("Feedback: every answer, newest first, with rating, room, date and table size, each once", list.length === 2 && list[0].room === "ROOMBB" && list[0].r === 2 && list[0].n === 12 && list[1].t === "The <b>vote</b> & the night" && list[1].at === t - 5000, list);
+  check("…with no names or email addresses", !/buyer@|ABCDEFGH|email|name/i.test(JSON.stringify(list)), list);
+  const ad = await (await worker.fetch(new Request("https://x/api/admin/comments", { headers: { Authorization: "Bearer adm" } }), { ADMIN_TOKEN: "adm", REGISTRY: { idFromName: () => 1, get: () => ({ fetch: (u, i) => REGM.fetch(new Request(u, i)) }) } })).json();
+  check("…at /api/admin/comments", ad.comments && ad.comments.length === 2, ad);
+  const dg = await R("/digest");
+  check("the morning summary lists the new answers", dg.body.includes("Said after rating it:") && dg.body.includes("ROOMAA (5 out of 5, 9 players): “The <b>vote</b> & the night”") && dg.body.includes("ROOMBB (2 out of 5, 12 players): “Too long”"), dg.body);
+  const adminPage = readFileSync(new URL("../site/pages/admin.html", import.meta.url), "utf8"), fn = adminPage.slice(adminPage.indexOf("function renderComments"), adminPage.indexOf("function renderFeedback"));
+  check("the admin draws them as text (its h(), never innerHTML)", fn.includes("h(\"div.msgcol\", {}, c.t)") && !/innerHTML/.test(fn), fn.slice(0, 200));
+  await R("/room-ended", { room: "ROOMAA", at: t - 3 * 3600e3 });
+  const closed = await R("/room-closed", { room: "ROOMAA", at: t - 1000 }), r = mem.get("room:ROOMAA");
+  check("a Table closed by itself: the Registry's record and the booking close then too", closed.ok && r.expires === t - 1000 && r.endClosed === t - 1000 && r.ended === t - 3 * 3600e3 && mem.get("pass:ABCDEFGH").expires === t - 1000, r);
+  check("…marked so neither the day-old reminder nor the closed-unplayed email goes", r.reminded && r.remindSkip === "finished" && r.closedSkip === "played");
 }
 // every page in site/pages is served at /NAME (the page regex in index.js, since html_handling is "none"), and each
 // indexable one's /NAME.html redirects there; an unknown name isn't served as a page
