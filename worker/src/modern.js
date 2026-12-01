@@ -88,6 +88,21 @@ const forsworn = (s) => alive(s).filter((p) => p.role === "f");
 // where they won 8% to 20% without recruiting; from three dealt, 10 players won only 14%.
 export const RECRUIT = { max: 2, earlyFrom: 2, early: 0.5, ratio: 3, loneLoyal: 4, loneRounds: 2, answer: 30000, botYes: 0.5 };
 const OFFERS = { convert: "the Whisper", bargain: "the Last Offer" };
+// Steps that need a player's phone to show something new (safe deploys, HANDOVER §4.5): a phone on an older page, or an
+// older iPhone app, would leave that player unable to answer, so the game falls back to the old behaviour for them.
+// page: the lowest page build (worker/public/build.txt, a UTC timestamp) that shows it; app: the lowest app version.
+// index.js keeps on each player what their phone last reported (p.cl: {b: page build} or {a: app version}, "" if it
+// said nothing, so a page from before builds were reported counts as old). A player with no report at all (the engine
+// on its own, a bot) can always be shown it. To mark a new feature: add it here with the build that ships its screen
+// (its date is enough: "YYYYMMDD000000" on the day it's deployed) and the app version that shows it ("99" until one does),
+// and ask canShow(s, pid, "name") before the step starts, with the old behaviour when it says no.
+export const NEEDS = { offer: { page: "20261130000000", app: "1.6" } };
+const verAtLeast = (a, b) => { const x = String(a).split(".").map((n) => parseInt(n, 10) || 0), y = String(b).split(".").map((n) => parseInt(n, 10) || 0); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return true; };
+export function canShow(s, pid, feature) {
+  const p = P(s, pid), f = NEEDS[feature]; if (!p || !f || p.bot || !p.cl) return true;
+  if ("a" in p.cl) return !!p.cl.a && verAtLeast(p.cl.a, f.app);
+  return /^\d{14}$/.test(p.cl.b || "") && p.cl.b >= f.page;
+}
 // how many names the Forsworn choose tonight: one for an offer, otherwise the night's victims
 const picksOf = (n) => (n.mode ? 1 : n.kills);
 // a test game (a master-code room, with bots): every countdown is at most ten seconds
@@ -732,7 +747,13 @@ export function tick(s, now, ctx) {
     // an offer goes to the chosen player's phone the moment the Forsworn agree, and they get at least RECRUIT.answer to answer it
     if (n.mode && fDone && !n.target && F.length) {
       const id = [].concat(n.picks[F[0].id] || [])[0], p = id && P(s, id);
-      if (p && p.alive && p.role !== "f") { n.target = id; n.asked = now; n.end = Math.max(n.end, now + T(s, RECRUIT.answer)); say(s, OFFERS[n.mode][0].toUpperCase() + OFFERS[n.mode].slice(1) + " goes to " + p.name, now); mark(); }
+      if (p && p.alive && p.role !== "f" && !canShow(s, id, "offer")) {
+        // their phone can't show the offer (an old page or app): tonight is an ordinary night, and the Forsworn choose who
+        // to poison (their phones say why). A Whisper is still owed, for a later night; a Last Offer stays next
+        say(s, p.name + "’s phone can’t show " + OFFERS[n.mode] + " (an old page or app), so tonight is an ordinary night", now);
+        if (n.mode === "convert") s.recruit.due++;
+        delete n.mode; delete n.target; delete n.answer; n.picks = {}; n.fell = id; n.end = Math.max(n.end, now + T(s, RECRUIT.answer)); mark();
+      } else if (p && p.alive && p.role !== "f") { n.target = id; n.asked = now; n.end = Math.max(n.end, now + T(s, RECRUIT.answer)); say(s, OFFERS[n.mode][0].toUpperCase() + OFFERS[n.mode].slice(1) + " goes to " + p.name, now); mark(); }
     }
     const lDone = A.filter((p) => p.role !== "f").every((p) => nightDone(n, p.id)) && (!n.mode || !!n.answer || !F.length);
     if ((fDone && lDone) || now >= n.end) { resolveNight(s, now, rnd); mark(); }
@@ -959,6 +980,7 @@ export function viewFor(s, pid, now) {
     if (me.role === "f" && s.recruit && s.recruit.offers.length) o.me.offers = s.recruit.offers.map((x) => ({ round: x.round, mode: x.mode, name: (P(s, x.id) || {}).name, answer: x.answer }));
     if (s.phase === "night" && me.alive) {
       const n = s.night;
+      if (me.role === "f" && n.fell) o.me.fell = (P(s, n.fell) || {}).name; // the offer couldn't reach this player's phone
       if (me.role === "f" && n.mode) o.me.recruit = { mode: n.mode, target: n.target ? P(s, n.target).name : null, answer: n.answer || null };
       if (n.mode && n.target === pid) o.me.offer = { mode: n.mode, end: n.end, answer: n.answer || null, slept: !!n.slept[pid], sanct: n.mode === "bargain" && !!me.shield && me.shield.round === s.round };
       if (me.role === "f") { o.me.targets = alive(s).filter((p) => p.role !== "f").map((p) => p.id); o.me.picks = Object.fromEntries(forsworn(s).map((f) => [f.name, [].concat(s.night.picks[f.id] || []).map((id) => P(s, id).name)])); o.me.mine = [].concat(s.night.picks[pid] || []); o.me.sanct = alive(s).filter((p) => p.shield && !p.shield.secret && p.shield.round === s.round).map((p) => p.name); }

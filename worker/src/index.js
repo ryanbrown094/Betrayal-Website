@@ -19,6 +19,7 @@ import { MEDIA } from "./media.gen.js";
 
 const json = (body, status, extra) =>
   new Response(JSON.stringify(body), { status: status || 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...(extra || {}) } });
+const reply = json; // (Modern's replies add the build: see GameState.modern)
 const text = (t, status) => new Response(t, { status, headers: { "Cache-Control": "no-store" } });
 const hours = (env) => Math.max(0.0001, +(env.PASS_HOURS || 48));
 // a website Table waits for its game this long (LOBBY_DAYS, default 30); its PASS_HOURS start when the host starts it
@@ -214,6 +215,10 @@ export class GameState {
     if (path === "/api/events" && req.method === "POST") {
       const raw = await req.text(); if (raw.length > 32768) return text("Too large", 413);
       let b; try { b = JSON.parse(raw); } catch { return text("Bad JSON", 400); }
+      // the app's version for its User-Agent (which gives only its build number): a phone's trail says both ("1.6 (12)"),
+      // so Modern can tell which app phones can show a new step (canShow in modern.js)
+      const av = b.app && typeof b.build === "string" && b.build.match(/^(\d+(?:\.\d+)*) \(/), ua = req.headers.get("User-Agent") || "";
+      if (av && ua) { const known = await this.appVersions(); if (known[ua] !== av[1]) { known[ua] = av[1]; const ks = Object.keys(known); for (const k of ks.slice(0, Math.max(0, ks.length - 40))) delete known[k]; await this.storage.put("appua", known); } }
       const n = ((await this.storage.get("evN")) || 0) + 1; if (n > EVMAX) return json({ ok: true, full: true });
       const list = (Array.isArray(b.events) ? b.events : []).slice(0, 300).map((e) => ({ t: +e.t || Date.now(), k: clip(e.k, 12), m: clip(e.m, 400), ...(e.stack ? { stack: clip(e.stack, 1500) } : {}), ...(e.src ? { src: clip(e.src, 200) } : {}) }));
       const who = { device: clip(b.device, 16), host: !!b.host, build: clip(b.build, 20), ua: clip(req.headers.get("User-Agent"), 200), ...(b.app ? { app: true } : {}), ...(b.app || b.role ? { role: clip(b.role, 8) } : {}) }; // (Modern's page says its role too: host, player or tv)
@@ -304,9 +309,18 @@ export class GameState {
     }
     return text("Method not allowed", 405);
   }
+  // the iPhone app's User-Agents and the version each is (see /api/events and modern() below)
+  async appVersions() { return this.appua || (this.appua = Object.assign(Object.create(null), (await this.storage.get("appua")) || {})); }
   // Modern (see modern.js): the game runs here. Every request first moves the clocks on (tick), then answers with what
   // that phone may see. A phone proves who it is with the token it was given when it joined (X-Tok).
   async modern(req, url, path, meta, room, expired) {
+    // the page build this Worker serves (safe deploys, below): the BUILD var deploy.sh sets, or else (a Git-integration
+    // deploy sets none) the deployed build.txt, read once per room instance (a deploy restarts every room), and first,
+    // before the game is read, as reading a file lets other requests in
+    if (this.pageBuild == null) {
+      this.pageBuild = this.env.BUILD ? String(this.env.BUILD) : "";
+      if (!this.pageBuild && this.env.ASSETS) try { const r = await this.env.ASSETS.fetch("https://assets/build.txt"); if (r.ok) this.pageBuild = clip((await r.text()).trim(), 20); } catch { this.pageBuild = ""; }
+    }
     const ctx = { rnd: Math.random, dict: null };
     let s = this.mstate || (this.mstate = (await this.storage.get("modern")) ?? null);
     // the Longest Word dictionary, loaded the first time a word round is open (before any read-modify-write below)
@@ -331,6 +345,19 @@ export class GameState {
     const moved = (p) => { if (p.tok) s.moved = [p.tok, ...(s.moved || [])].slice(0, 50); };
     const lost = () => (s && tok && !me ? { lost: true, ...((s.moved || []).includes(tok) ? { moved: true } : {}) } : {});
     if (me) me.seen = now; // (in memory: a phone still polling can't be taken over by a rejoin)
+    // safe deploys (HANDOVER §4.5): every reply says the page build this Worker serves (pageBuild, above), so a phone
+    // on an older page reloads itself at a safe moment; and each player keeps what their phone last reported, for
+    // modern.js canShow: the page's build (X-Build, or ?b=), or the iPhone app's version. The app sends neither: it's known
+    // by its User-Agent (iOS's own, "TheBetrayal/<build number> CFNetwork/… Darwin/…"), whose version its device trail
+    // says ("1.6 (12)", learned in /api/events below and kept in appua); a later app may send X-App-Version itself. An
+    // app whose version isn't known yet counts as old, as does a page that reports nothing (one from before this)
+    const B = this.pageBuild ? { build: this.pageBuild } : {};
+    const json = (o, st) => reply(o && typeof o === "object" ? { ...o, ...B } : o, st);
+    const ua = req.headers.get("User-Agent") || "", known = await this.appVersions(), xa = req.headers.get("X-App-Version");
+    const app = xa || Object.hasOwn(known, ua) || (!/^Mozilla\//.test(ua) && /CFNetwork|Darwin/.test(ua));
+    const cl = app ? { a: clip(xa || (Object.hasOwn(known, ua) ? known[ua] : ""), 20) } : { b: clip(req.headers.get("X-Build") || url.searchParams.get("b") || "", 20) };
+    const reported = (id) => { const p = s && s.players.find((x) => x.id === id); if (p) p.cl = cl; }; // (a phone that just joined, or came back)
+    if (me) me.cl = cl;
     if (+(req.headers.get("Content-Length") || 0) > 65536) return json({ error: "Too large" }, 413);
     const body = req.method === "POST" ? (await req.json().catch(() => null)) || {} : {};
     // who may let a phone back in: the host, always; and while the host's own phone has been quiet for half a minute
@@ -388,13 +415,14 @@ export class GameState {
         const d = s.director && booked ? s.players.find((p) => p.id === (s.booker || s.director) && !p.left) : null;
         if (d) {
           if (now - (d.seen || d.joined || 0) > 20000 && now - this.awake > 20000) {
-            moved(d); d.tok = M.newTok(); d.seen = now; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+            moved(d); d.tok = M.newTok(); d.seen = now; d.cl = cl; s.log = [{ t: now, m: d.name + (d.id === s.director ? " (the host)" : " (who booked the Table)") + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
             s.ver++; await save(); return json({ tok: d.tok, view: viewOf(s, d, now), room, back: true });
           }
           return json({ error: "Your game is still open on another phone or browser. Close it there, and this phone takes over as host within half a minute.", mode: "modern", busy: true }, 409);
         }
         if (s.director) return json({ error: meta.tier ? "This Table has already been set up. Join it with your name." : "This Table’s Modern game has already been set up. Join it with the room code.", mode: "modern" }, 409); // (an app Table has a tier: the app's words)
         const j = M.join(s, body.name, now, Math.random, false, meta.room); if (j.error) return json(j, 400);
+        reported(j.id);
         if (s.test || s.practice) M.addBots(s, Math.max(M.MINP, Math.min(s.practice ? 16 : M.MAXP, +body.bots || (s.practice ? 10 : 8))), now, Math.random);
         s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
     });
@@ -426,12 +454,12 @@ export class GameState {
         const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, M.NAMEMAX).toLowerCase(), p = s.players.find((x) => !x.bot && x.name.toLowerCase() === name);
         const quiet = !!p && now - (p.seen || p.joined || 0) > 20000 && now - this.awake > 20000;
         if (quiet && body.reclaim === true) {
-          moved(p); p.tok = M.newTok(); p.seen = now; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
+          moved(p); p.tok = M.newTok(); p.seen = now; p.cl = cl; s.log = [{ t: now, m: p.name + " came back on a new phone" }, ...(s.log || [])].slice(0, 300);
           s.ver++; await save(); return json({ tok: p.tok, view: viewOf(s, p, now), room });
         }
         return json({ ...j, ...(quiet ? { reclaim: p.name } : {}) }, 400);
       }
-      s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
+      reported(j.id); s.ver++; await save(); return json({ tok: j.tok, view: viewOf(s, { id: j.id }, now), room });
     }
     if (path === "/api/m/upgrade" && req.method === "POST") {
       if (expired) return json({ error: "This Table has closed.", room }, 423);

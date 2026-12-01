@@ -1,6 +1,6 @@
 // Modern's rules engine on its own (no server, no browser): whole games played by simulated phones, every Trial,
 // the Oath, ties, nights, Sanctuary, the final, Honour or Betray, and what each phone may see. node qa/modern-engine.mjs
-import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, notAName, RECRUIT } from "../worker/src/modern.js";
+import { newGame, join, act, tick, viewFor, TRIALS, marks, forswornFor, addBots, BASE_TRIALS, SOLO_OFF, trialKeys, hiloRef, roundsFor, finalFor, notAName, RECRUIT, canShow, NEEDS } from "../worker/src/modern.js";
 import { QUIZ_E, QUIZ_M, QUIZ_H, LIKELY, ESTIMATE, CHARADES, XMAS_E, XMAS_M, XMAS_H, XMAS_LIKELY } from "../worker/src/content.gen.js";
 let fails = 0; const check = (name, cond, extra) => { console.log((cond ? "PASS " : "FAIL ") + name + (!cond && extra !== undefined ? " — " + JSON.stringify(extra).slice(0, 300) : "")); if (!cond) fails++; };
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -1024,6 +1024,42 @@ for (const key of ["rps", "oneleg"]) {
     const g = fresh(10), s = g.s; exile(g, F(s)[0].id); const t = L(s)[0]; choose(g, t.id); A(g, t.id, { a: "offer", v: "accept" }); run(g, 1000);
     A(g, g.dir, { a: "tool", v: "end" }); A(g, g.dir, { a: "again" });
     check("play again: the recruit's mark is cleared", s.players.every((p) => !p.turned && !p.refused) && !s.recruit);
+  }
+  // safe deploys: a chosen player whose phone can't show the offer (an old page, or an app before 1.6): the night stays
+  // an ordinary poisoning, the Forsworn are told why and choose again, and the Whisper is still owed for a later night
+  {
+    const g = fresh(12), s = g.s, P = (id) => s.players.find((p) => p.id === id);
+    check("canShow: a player with no report (the engine alone, a bot) can be shown anything", canShow(s, L(s)[0].id, "offer") && canShow(s, L(s)[0].id, "no-such-thing"));
+    const pl = L(s)[0], cs = (cl) => { pl.cl = cl; return canShow(s, pl.id, "offer"); };
+    check("canShow: a page from the offer's build on, yes; an older page, or one that reported no build, no", cs({ b: NEEDS.offer.page }) && cs({ b: "20991231235959" }) && !cs({ b: "20261129235959" }) && !cs({ b: "" }) && !cs({ b: "junk" }));
+    check("canShow: the app from 1.6, yes; 1.5, 1.10's elder 1.5.9, or a version not yet known, no", cs({ a: "1.6" }) && cs({ a: "1.6.1" }) && cs({ a: "1.10" }) && cs({ a: "2" }) && !cs({ a: "1.5" }) && !cs({ a: "1.5.9" }) && !cs({ a: "" }));
+    delete pl.cl;
+    exile(g, F(s)[0].id);
+    const t = L(s)[1]; t.cl = { b: "20261101000000" }; const ok = L(s)[2]; ok.cl = { b: NEEDS.offer.page };
+    check("old page: tonight is a Whisper", s.phase === "night" && s.night.mode === "convert");
+    const due0 = s.recruit.due; for (const p of F(s)) A(g, p.id, { a: "pick", v: t.id }); run(g, 500);
+    const vf = viewFor(s, F(s)[0].id, g.now);
+    check("…the Forsworn choose a player whose phone is on an old page: no offer goes; it's an ordinary night now", !s.night.mode && !s.night.target && !viewFor(s, t.id, g.now).me.offer && Object.keys(s.night.picks).length === 0, s.night);
+    check("…the Forsworn's phones say why, and ask who to poison", vf.me.fell === t.name && !vf.me.recruit && vf.night.kills === s.night.kills && vf.night.done === false);
+    check("…every other phone, and the TV, still look like any night", !SECRET.test(JSON.stringify(viewFor(s, null, g.now))) && !viewFor(s, L(s)[0].id, g.now).me.fell && !SECRET.test(JSON.stringify(viewFor(s, t.id, g.now))));
+    check("…the Whisper is still owed, and the log says what happened", s.recruit.due === due0 + 1 && s.log.some((x) => /can’t show the Whisper/.test(x.m)) && s.night.end - g.now >= RECRUIT.answer - 1000);
+    choose(g, t.id);
+    check("…their choice is poisoned at dawn, as on any night", s.phase === "dawn" && s.dawn.victims.includes(t.id) && !s.recruit.offers.length);
+    dawnOn(g); morning(g); exile(g, L(s).find((p) => p.id !== ok.id).id);
+    check("…the next night, the Whisper comes again", s.phase === "night" && s.night.mode === "convert");
+    choose(g, ok.id, true);
+    check("…and reaches a player whose page can show it", s.night.target === ok.id && viewFor(s, ok.id, g.now).me.offer.mode === "convert");
+  }
+  // an app below 1.6: the same, and a Last Offer stays next
+  {
+    const g = fresh(12), s = g.s; exile(g, F(s)[0].id);
+    const t = L(s)[2]; choose(g, t.id); A(g, t.id, { a: "offer", v: "refuse" }); run(g, 1000); dawnOn(g); morning(g); exile(g, L(s)[0].id);
+    const u = L(s)[0]; u.cl = { a: "1.5" };
+    check("app 1.5: the Last Offer night", s.phase === "night" && s.night.mode === "bargain");
+    for (const p of F(s)) A(g, p.id, { a: "pick", v: u.id }); run(g, 500);
+    check("…chosen on an app below 1.6: an ordinary night, and the Last Offer stays next", !s.night.mode && s.recruit.next === "bargain" && viewFor(s, F(s)[0].id, g.now).me.fell === u.name);
+    u.cl = { a: "1.6" }; choose(g, L(s)[1].id); dawnOn(g); morning(g); exile(g, L(s).find((p) => p.id !== u.id).id);
+    if (s.phase === "night") { check("…the next night is the Last Offer again", s.night.mode === "bargain"); choose(g, u.id, true); check("…and an app on 1.6 is shown it", viewFor(s, u.id, g.now).me.offer && viewFor(s, u.id, g.now).me.offer.mode === "bargain"); }
   }
   // the shipped constants
   Object.assign(RECRUIT, SHIP);

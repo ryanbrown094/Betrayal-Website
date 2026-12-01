@@ -171,6 +171,27 @@ with sync_playwright() as p:
     # the night
     check("night: the Forsworn choose on their phones", until(lambda: "Choose who is poisoned tonight" in phones[F[0]].inner_text("#app")))
     check("…the host has no dawn button (it's in Tools)", host.locator("[data-a=dawnNow]").count() == 0)
+    # safe deploys (HANDOVER §4.5): from here on the server is on a new build, for a Ghost's phone (owing nothing), a
+    # Loyal phone that still owes its night tap, and the TV: their replies say the new build, and their page, once
+    # reloaded, is that build (routed, so the rest of the game is undisturbed)
+    NEWB = "29990101000000"
+    def newbuild(route):
+        try: r = route.fetch(); body = r.text()
+        except Exception: return  # (its phone was closed, below: a lost phone)
+        if "/api/" in route.request.url:
+            try: j = json.loads(body); j["build"] = NEWB; body = json.dumps(j, separators=(",", ":"), ensure_ascii=False)
+            except Exception: pass
+        else: body = re.sub(r'<meta name="build" content="\d+">', f'<meta name="build" content="{NEWB}">', body)
+        try: route.fulfill(status=r.status, headers={k: v for k, v in r.headers.items() if k.lower() != "content-length"}, body=body)
+        except Exception: pass
+    gh, mi = phones[ti], [i for i in L if i not in (ti, L[0])][0]; mid = phones[mi]
+    for pg in (gh, mid, tv):
+        pg.evaluate("() => { window.__old = 1 }")
+        pg.context.route(lambda u: bool(re.search(r"/api/g/\w+/m([?/]|$)", u) or re.search(r"/[mt]/\w{6}$", u)), newbuild)
+    check("safe deploy: a Ghost's phone, owing nothing at night, says an update is ready and reloads", until(lambda: "An update is ready" in gh.inner_text("#upd"), 15) and until(lambda: gh.evaluate("() => !window.__old"), 15))
+    check("…and keeps its seat (its name, its Ghost's screen, the new build)", until(lambda: NAMES[ti] in gh.inner_text(".top") and "Heads down" in gh.inner_text("#app") and gh.evaluate("() => BUILDV") == NEWB, 15), gh.inner_text("#app")[:200])
+    time.sleep(3)
+    check("…a phone that still owes its night tap doesn't reload, and nor does the TV mid-night", mid.evaluate("() => window.__old") == 1 and mid.locator("#upd").count() == 0 and tv.evaluate("() => window.__old") == 1)
     (phones[F[0]].locator("details.whisp[open]").count() or phones[F[0]].click("details.whisp summary")); tv.wait_for_timeout(1500); tvpoll["samever"] = 0; phones[F[0]].click("[data-a=whisper]:has-text('Vote with me tomorrow')")
     check("…and whisper to each other, which nobody else sees", until(lambda: "Vote with me tomorrow" in phones[F[1]].inner_text("#app")) and "Vote with me" not in phones[L[0]].inner_text("#app") and "Vote with me" not in tv.inner_text("#tvapp"))
     # (waiting in Playwright lets the TV's replies through; time.sleep alone froze the count)
@@ -181,6 +202,8 @@ with sync_playwright() as p:
         if i not in F and i != ti:
             if until(lambda: q.locator("[data-a=sleep]").count(), 10): q.click("[data-a=sleep] >> nth=0")
     check("dawn: the victim learns first, in secret", until(lambda: "You were poisoned" in phones[vi].inner_text("#app")) and victim not in tv.inner_text("#tvapp"))
+    check("safe deploy: once its answer is in and the night is over, that phone reloads too, keeping its seat", until(lambda: mid.evaluate("() => !window.__old") and NAMES[mi] in mid.inner_text(".top") and mid.evaluate("() => BUILDV") == NEWB, 20))
+    check("…and the TV reloads at the change of phase (the dawn), still the TV", until(lambda: tv.evaluate("() => !window.__old") and tv.locator("#tvapp").count() == 1 and tv.evaluate("() => BUILDV") == NEWB, 20))
     host.click("[data-a=cont]"); check("the host reveals the night", until(lambda: f"{victim} was poisoned" in tv.inner_text("#tvapp")))
     host.click("[data-a=cont]")
     nxt = lambda: (re.search(r"Next: (.*)", host.inner_text("#app")) or [None, ""])[1]
@@ -219,7 +242,7 @@ with sync_playwright() as p:
     host.click("[data-a=letin]")
     check("…but while their own phone is still connected, it can't be taken over", until(lambda: "still connected" in host.inner_text("#app"), 5))
     errs[:] = [e for e in errs if "409" not in e]  # the refusal above is a 409, as it should be
-    phones[li].context.close(); time.sleep(21)  # the phone is really lost now
+    phones[li].context.unroute_all(behavior="ignoreErrors"); phones[li].context.close(); time.sleep(21)  # (its new build's routing, above, ends with it)  # the phone is really lost now
     until(lambda: host.locator("[data-a=letin]").count(), 10); host.click("[data-a=letin]")
     check("…once it's gone quiet, the host lets them in, and it's that player again", until(lambda: NAMES[li] in lost.inner_text(".top")))
 
