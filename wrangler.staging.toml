@@ -13,6 +13,8 @@ routes = [
 [vars]
 PASS_HOURS = "48"        # a redeemed booking code keeps its room writable this long
 KEEP_DAYS = "7"          # then the room is read-only for this many days, then deleted
+END_CLOSE_HOURS = "2"    # a finished game closes its Table this long after anyone last tapped anything
+AUTO_SURVEY = "1"        # "0" stops the morning-after feedback survey email
 SITE_PASSWORD = "candlelight" # pre-launch gate for the whole site; delete this line to open it to the public
 STRIPE_PRICE_ID = ""     # the one-party Table's Stripe Price (price_…), printed by tools/stripe-setup.sh; empty = checkout closed
 STRIPE_EGG_PROMO = ""     # the broken seal’s promotion code (promo_…, 10% off one party); empty = the seal offers no discount

@@ -136,6 +136,10 @@ details.devs > summary { cursor: pointer } details.devs > summary h2 { display: 
     <div class="adm-row" style="margin:14px 0 10px"><p class="note" id="fbsum" style="flex:1;margin:0"></p><button class="btn ghost small" id="fbreload">Refresh</button></div>
     <p class="note">Feedback surveys, newest first. Send one with <b>Survey</b> on a booking code. Answering it earns a one-use code for 30% off one Table, emailed to them. The recommend score is the share who’d recommend it (9 or 10) minus the share who wouldn’t (0 to 6). Tap a row for the whole answer.</p>
     <div class="table-scroll"><table class="list"><thead><tr><th>When</th><th>Booking</th><th>Answers</th><th>Anything else</th><th>Their code</th></tr></thead><tbody id="fbrows"></tbody></table></div><p class="msg" id="fbmsg"></p>
+    <h3 style="margin-top:28px">At the end of the game</h3>
+    <p class="note" id="cmsum"></p>
+    <p class="note">What players typed on the end screen after their rating, newest first: a 4 or 5 was asked “What did you love most?”, a 1 to 3 “What should we change?”. Never with a name. Tap a room to open it.</p>
+    <div class="table-scroll"><table class="list"><thead><tr><th>When</th><th>Rating</th><th>What they said</th><th>Room</th><th>Players</th></tr></thead><tbody id="cmrows"></tbody></table></div><p class="msg" id="cmmsg"></p>
   </div>
   <div id="t-errors" hidden>
     <div class="adm-row" style="margin:14px 0 10px"><label style="flex:1;min-width:200px">Search <input id="eq" placeholder="Message, room, source" style="width:100%"></label><label>Source <select id="ef"><option value="all">All</option><option value="browser">Players’ browsers</option><option value="server">Server</option><option value="stripe">Stripe</option><option value="report">Issue reports</option></select></label><label>Show <select id="eview"><option value="each">Each one</option><option value="group">Grouped</option></select></label><label>Muted <select id="emuted"><option value="hide">Hidden</option><option value="show">Shown</option></select></label><button class="btn ghost small" id="ereload">Refresh</button></div>
@@ -405,12 +409,16 @@ function tableInfo(info, sum, code) {
   return [h("h3", {}, "The Table"), kv([
     t && ["Type", h("span", {}, h("span.ty.ty-" + RTYPE[t][1], {}, RTYPE[t][0]), " ", typeNote(lr, t))],
     ["Rated at the end", k.rated ? k.rating + " out of 5, by " + k.rated + (k.rated === 1 ? " player" : " players") : "not yet"],
+    (r.comments || []).length && ["What they said after rating it", h("div", {}, r.comments.map(c => h("div.msgcol", {}, c.r + " of 5 · " + when(c.at) + ": " + c.t)))],
     ["Its 48 hours", r.startHours ? "waiting for its game" : r.started ? "began when its game started, " + secs(r.started) : "began when it was opened"],
     ["Buyer’s email", info.email],
     sum && ["Join page, never joined", sum.joinOnly + " of " + sum.devices + " phones and screens"],
     ["Day-old reminder", r.reminded ? (r.remindSkip ? "not sent: " + r.remindSkip : "sent " + secs(r.reminded)) : r.remindTries ? "didn’t send (" + r.remindTries + " tries); trying again hourly" : r.pass === "MASTER" ? "not for test rooms" : "not yet"],
     x && x.added && ["Free 24 hours", "added by them, " + secs(x.added)],
     x && x.asked && ["Asked for longer", "until " + day(x.asked.until) + ", " + secs(x.asked.t) + (x.asked.given ? " · given " + secs(x.asked.given) : "") + " (report " + x.asked.report + ")"],
+    r.ended && ["Game ended", secs(r.ended)],
+    r.endClosed && ["Closed by itself", secs(r.endClosed) + ", after its finished game had nobody tapping anything"],
+    (r.autoSurvey || r.autoSurveySkip || r.autoSurveyTries) && ["Morning-after survey", r.autoSurvey ? "sent " + secs(r.autoSurvey) : r.autoSurveySkip ? "not sent: " + r.autoSurveySkip : "didn’t send (" + r.autoSurveyTries + " tries); trying again hourly"],
     (r.closedMailed || r.closedSkip) && ["Closed-unplayed email", r.closedMailed ? "sent " + secs(r.closedMailed) : "not sent: " + r.closedSkip],
     info.closed && info.closed.asked && ["Asked for a reset", "for " + day(info.closed.asked.until) + ", " + secs(info.closed.asked.t) + (info.closed.asked.given ? " · given " + secs(info.closed.asked.given) : "") + " (report " + info.closed.asked.report + ")"]])];
 }
@@ -656,18 +664,29 @@ async function openReport(id) {
 let errors = [];
 /* Feedback */
 let surveys = [];
-async function loadFeedback() { try { surveys = (await api("surveys")).surveys || []; renderFeedback() } catch (e) { say($("#fbmsg"), e.message, true) } }
+async function loadFeedback() {
+  try { surveys = (await api("surveys")).surveys || []; renderFeedback() } catch (e) { say($("#fbmsg"), e.message, true) }
+  try { comments = (await api("comments")).comments || []; renderComments() } catch (e) { say($("#cmmsg"), e.message, true) }
+}
+// the end screen's question after the rating: rating, what they said (built as text, never HTML), room, date, table size
+let comments = [];
+function renderComments() {
+  const tb = $("#cmrows"); tb.textContent = "";
+  $("#cmsum").textContent = comments.length ? comments.length + (comments.length === 1 ? " answer" : " answers") + " · " + (comments.reduce((x, c) => x + c.r, 0) / comments.length).toFixed(1) + " out of 5 on average among them" : "No answers yet.";
+  for (const c of comments.slice(0, 500)) tb.append(row([when(c.at), c.r + " of 5", h("div.msgcol", {}, c.t), h("span", {}, h("a", { href: "#rooms/" + c.room, onclick: (e) => { e.preventDefault(); openRoom(c.room) } }, c.room), c.test ? " (a test room)" : ""), c.n || "—"]));
+  say($("#cmmsg"), "");
+}
 function renderFeedback() {
   const tb = $("#fbrows"), A = surveys.filter(s => s.answered).map(s => s.answers); tb.textContent = "";
   const nps = A.length ? Math.round(100 * (A.filter(a => a.recommend >= 9).length - A.filter(a => a.recommend <= 6).length) / A.length) : 0;
   $("#fbsum").textContent = surveys.length ? surveys.length + " sent · " + A.length + " answered" + (A.length ? " · " + (A.reduce((x, a) => x + a.overall, 0) / A.length).toFixed(1) + " out of 5 on average · recommend score " + nps : "") : "No surveys sent yet.";
   for (const s of surveys) {
     const a = s.answers;
-    const detail = h("tr", { hidden: true }, h("td", { colspan: 5 }, kv([["Email", s.email], ["Table", s.room], ["Sent", when(s.sent) + (s.sends > 1 ? " (" + s.sends + " times)" : "")], ["Answered", when(s.answered)],
+    const detail = h("tr", { hidden: true }, h("td", { colspan: 5 }, kv([["Email", s.email], ["Table", s.room], ["Sent", when(s.sent) + (s.sends > 1 ? " (" + s.sends + " times)" : "") + (s.auto ? ", first by itself the morning after the game" : "")], ["Answered", when(s.answered)],
       ...(a ? [["Overall", a.overall + " out of 5"], ["Would recommend", a.recommend + " out of 10"], ["Getting going", a.setup], ["Length", a.length], ["Would host again", a.again], ["Anything else", a.comment], ["Quote", a.quote ? "Yes" + (a.name ? ", as " + a.name : "") : "No"]] : []),
       ["Their code", s.code ? s.code + " (until " + new Date(s.until).toLocaleDateString("en-GB") + ")" : s.codeErr ? "Not made: " + s.codeErr : ""], ["Stopped feedback emails", s.stopped ? when(s.stopped) : ""]])));
     const ans = a ? a.overall + "/5 · " + a.recommend + "/10 · " + a.setup + " · " + a.length + " · again: " + a.again : s.stopped ? "Stopped feedback emails" : "Waiting";
-    tb.append(row([s.answered ? when(s.answered) : "Sent " + when(s.sent), s.pass, ans, h("div.msgcol", {}, a && a.comment ? a.comment : "—"), s.code || (s.codeErr ? "not made" : "—")], () => { detail.hidden = !detail.hidden }), detail);
+    tb.append(row([s.answered ? when(s.answered) : "Sent " + when(s.sent) + (s.auto ? " (by itself)" : ""), s.pass, ans, h("div.msgcol", {}, a && a.comment ? a.comment : "—"), s.code || (s.codeErr ? "not made" : "—")], () => { detail.hidden = !detail.hidden }), detail);
   }
   $("#fbcnt").textContent = surveys.filter(s => s.answered > Date.now() - 7 * 86400000).length || "";
   say($("#fbmsg"), "");
