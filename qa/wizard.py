@@ -39,7 +39,11 @@ try:
         short = E("()=>{wSet('hours','2');const d=setupDraft,o={per:d.perRound,m:d.mingle,din:d.dinnerAfter,c:d.courses};wSet('hours','4');return o}")
         check("the Short game: one Trial a round, no Interval, no dinner", short == {"per": 1, "m": False, "din": 0, "c": False}, short)
         check("4 hours for 12: no dinner break is assumed (it's the host's choice)", E("()=>setupDraft.courses===false&&setupDraft.dinnerAfter===0&&setupDraft.rounds>=4"))
-        check("a first game is Classic: every twist off, Sanctuary won openly", E("()=>{const d=setupDraft;return d.shield==='public'&&![d.blade,d.champion,d.dilemma,d.witness,d.convert,d.bargain,d.quests].some(Boolean)}"))
+        check("the twists are on from the first game, Sanctuaries mixed", E("()=>{const d=setupDraft;return d.shield==='mix'&&[d.blade,d.champion,d.dilemma,d.witness,d.convert,d.bargain,d.quests].every(Boolean)}"))
+        hrs = E("()=>{const keep=setupDraft.names;setupDraft.names=Array.from({length:16},(_,i)=>'P'+i).join('\\n');renderHost();const t=[...document.querySelectorAll('.wopt .wt')].map(e=>e.textContent);setupDraft.names=keep;renderHost();return t}")
+        import re as _re
+        hv = [float(_re.search(r"(\d+)(½)?", t).group(1)) + (0.5 if "½" in _re.search(r"(\d+)(½)?", t).group(0) else 0) for t in hrs]
+        check("16 players: the evenings run from the Short game upwards, none shorter than it", hrs and hrs[0].startswith("Short game") and all(a < b for a, b in zip(hv, hv[1:])), hrs)
         nxt(); h.wait_for_timeout(60); check("how long → the prize (no kill question: poison is the only kill)", step() == "prize")
         check("the prize page: left blank it's chocolate coins, one per 100 points in the Purse", "chocolate coins" in h.inner_text("#host") and "every 100 points in the Purse is one chocolate coin" in h.inner_text("#host"))
         h.fill("#prize", "a bottle of wine"); h.fill("#prize3", "a night out"); nxt(); h.wait_for_timeout(60)
@@ -54,11 +58,9 @@ try:
         nxt(); h.wait_for_timeout(60); check("no PIN: stays on the PIN page", step() == "pin" and "PIN" in E("()=>setupMsg"))
         h.fill("#pinset", "12a4"); nxt(); h.wait_for_timeout(60); check("letters in the PIN: refused (the unlock pad is numbers only)", step() == "pin" and "4 to 8 digits" in E("()=>setupMsg"))
         h.fill("#pinset", "1234"); nxt(); h.wait_for_timeout(80)
-        body = h.inner_text("#host")
-        check("→ the summary, seven pages in: ready to hand over", step() == "review" and "7 of 7" in body.lower() and "Hand over to Sam" in body and "First game?" in body, body[:300])
+        check("→ then every other choice, starting with the Forsworn", step() == "cloaks")
         h.click("text=Back"); h.wait_for_timeout(60); check("Back goes back and keeps the PIN", step() == "pin" and h.input_value("#pinset") == "1234"); nxt(); h.wait_for_timeout(60)
         # every other choice, page by page, with a screenshot each
-        h.click("text=Go through every choice"); h.wait_for_timeout(60)
         seen = []
         for i in range(40):
             s = step(); seen.append(s)
@@ -66,14 +68,15 @@ try:
             check(f"page {s}: nothing wider than the phone", not wide())
             if s == "review": break
             h.click(".foot button.primary"); h.wait_for_timeout(60)
-        check("Customise visits every other page, then the summary", seen == ["cloaks", "rounds", "perRound", "dinner", "mingle", "narrator", "ghosts", "pool", "shield", "blade", "champion", "dilemma", "witness", "convert", "bargain", "quests", "pot", "wrong", "title", "review"], seen)
+        body = h.inner_text("#host"); total = len(seen) + 6
+        check("→ the summary last, every page counted: ready to hand over", f"{total} of {total}" in body.lower() and "Hand over to Sam" in body, body[:300])
+        check("after the PIN, every other page in turn, then the summary", seen == ["cloaks", "rounds", "perRound", "dinner", "mingle", "narrator", "ghosts", "pool", "shield", "blade", "champion", "dilemma", "witness", "convert", "bargain", "quests", "pot", "wrong", "title", "review"], seen)
         # choices shape later pages
         E("()=>wGo('shield',true)"); E("()=>wSet('shield','off')"); nxt(); h.wait_for_timeout(60)
         check("Change from the summary, then Done, comes back to the summary", step() == "review")
         steps = E("()=>wizSteps(setupDraft).map(w=>w.id)")
         check("no Sanctuaries: the Crown and Temptation pages go, and both are off", "champion" not in steps and "dilemma" not in steps and not E("()=>setupDraft.champion||setupDraft.dilemma"))
         E("()=>wSet('shield','mix')")
-        check("a second night (a game played to the end on this phone): the twists are recommended", E("()=>{localStorage.setItem('bt-played','1');settle(setupDraft);const d=setupDraft;return d.blade&&d.champion&&d.dilemma&&d.witness&&d.convert&&d.bargain&&d.quests}"))
         E("()=>{wSet('mingle',false)}"); check("no Interval: Errands now recommended off", E("()=>setupDraft.quests===false"))
         E("()=>{wSet('ghosts',false);wGo('pool')}"); check("no Ghosts: the Statue can't be switched on", h.locator(".mpool button[disabled]").count() == 1)
         E("()=>{wSet('ghosts',true);wSet('mingle',true)}")

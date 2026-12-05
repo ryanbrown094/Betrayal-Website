@@ -4129,8 +4129,6 @@ function bankSheet() {
 const SETUP0 = () => ({ names: "", cloaks: "", pick: "random", chosen: [], title: "The Betrayal", host: "", keeper: "me", me: "", unit: "pts", potCap: "2000", wrong: "cloaks", prize: "", prize2: "", prize3: "", hours: "4", pin: "",
   rounds: 0, perRound: 0, dinnerAfter: 1, courses: false, mingle: true, narrator: false, pool: null, ghosts: true, convert: true, bargain: true, quests: true,
   shield: "mix", blade: true, champion: true, witness: true, dilemma: true, step: "welcome", touched: [], back: null });
-// A first game is Classic: the twists stay off until a game has been played to the end on this phone ("your second night").
-const seasoned = () => { try { return localStorage.getItem("bt-played") === "1" } catch (e) { return false } };
 const namesOf = d => d.names.split(/\n|,/).map(x => x.trim()).filter(Boolean);
 const poolAll = () => MISSIONS.filter(m => !m.addon && m.key !== "custom").map(m => m.key);
 const draftPool = d => Array.isArray(d.pool) ? d.pool : poolAll();
@@ -4155,6 +4153,10 @@ function estMins(d, n, over) {
   return t + 45;
 }
 const HOURS = [2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7];
+// the quickest game for n players; an evening shorter than that isn't offered (it couldn't be kept to), so the list runs
+// from the Short game upwards
+const shortMins = (d, n) => estMins(d, n, { rounds: roundsRange(n)[0], perRound: 1, mingle: false, dinnerAfter: 0, courses: false });
+const hoursOk = (d, n, v) => v === "2" || +v * 60 > shortMins(d, n) + 15;
 const aboutH = t => { let h = Math.floor(t / 60), q = Math.round((t % 60) / 15); if (q === 4) { h++; q = 0 } return "about " + (h ? h + (["", "¼", "½", "¾"][q]) + (h === 1 && !q ? " hour" : " hours") : (q * 15) + " minutes") };
 function recRounds(d, n) {
   const [lo, hi] = roundsRange(n), want = (+d.hours || 4) * 60; let best = lo, gap = 1e9;
@@ -4171,14 +4173,15 @@ const RECS = [
   ["rounds", (d, n) => recRounds(d, n)],
   ["perRound", d => +d.hours <= 2.5 ? 1 : 0],
   ["ghosts", () => true],
-  ["shield", () => seasoned() ? "mix" : "public"],
-  ["blade", () => seasoned()],
-  ["champion", d => seasoned() && d.shield !== "off"],
-  ["dilemma", d => seasoned() && d.shield !== "off"],
-  ["witness", () => seasoned()],
-  ["convert", () => seasoned()],
-  ["bargain", () => seasoned()],
-  ["quests", d => seasoned() && !!d.mingle],
+  // the twists are on from the first game: each has its own page in the setup, where it can be switched off
+  ["shield", () => "mix"],
+  ["blade", () => true],
+  ["champion", d => d.shield !== "off"],
+  ["dilemma", d => d.shield !== "off"],
+  ["witness", () => true],
+  ["convert", () => true],
+  ["bargain", () => true],
+  ["quests", d => !!d.mingle],
   ["narrator", () => false],
   ["wrong", () => "cloaks"]
 ];
@@ -4189,6 +4192,7 @@ function settle(d) {
   if (d.courses && d.rounds < 4) d.courses = false;
   d.dinnerAfter = d.courses ? 0 : Math.min(+d.dinnerAfter || 0, d.rounds - 1);
   if (+d.cloaks > maxCloaks(n)) d.cloaks = String(maxCloaks(n));
+  if (!hoursOk(d, n, String(d.hours))) d.hours = "2";
   if (d.shield === "off") { d.champion = false; d.dilemma = false }
   return d;
 }
@@ -4239,8 +4243,8 @@ function timeline(d, n, mark) {
 }
 const WIZ = [
   { id: "welcome", core: true, sec: "Welcome", title: () => "Let’s plan your game", body: d => `
-${P_("Four questions, then you’re ready: who’s playing, how long you have, the prize, and who keeps the game.")}
-${P_("Everything else is planned for you from your answers, and the last page shows the whole game so you can change any of it. Nothing reaches the TV until you press <b>Start game</b>.")}
+${P_("First, four questions: who’s playing, how long you have, the prize, and who keeps the game.")}
+${P_("Then a page for each of the game’s other choices, such as how many Forsworn there are and who they are, the Trials, and the twists. Each is already set to what we’d pick, so you can read it and tap Next, or change it. The last page shows the whole game. Nothing reaches the TV until you press <b>Start game</b>.")}
 ${ROOM ? `<div class="roombox"><b>Your Table: ${esc(ROOM)}</b>On the laptop you’ll show on the TV, open <b>${esc(location.host)}/t/${esc(ROOM)}</b>. Keep this phone on <b>${esc(location.host)}/t/${esc(ROOM)}#keeper</b> and bookmark it.${roomInfo ? "<br>Your Table is open until " + esc(until(roomInfo.expires)) + "." : ""}</div>` : ""}
 ${why("Before your guests arrive", `<ul><li>The TV showing the Table link above, from a laptop plugged in or cast to it. Turn the volume up: the game has music and sound effects.</li><li>This phone charged, with auto-lock set long or off. You’ll be tapping it all evening.</li><li>A small chalkboard and chalk (or a whiteboard and pen) for every guest. They write names on it to vote, and answers in the Trials.</li><li>A blindfold for every guest. Sleep masks are perfect. The Forsworn are chosen, and do their work, while everyone else can’t see.</li><li>A prize. Something worth lying to your friends for.</li></ul>`)}
 ${why("What the Keeper does", "The Keeper runs the game like a presenter, and doesn’t play. From the start, this phone shows them who the Forsworn are, the secret traitors. It also gives them every line to read out, one tap at a time. The TV shows everyone else what they need to see. Want to play yourself? A friend can keep instead: that’s question four.")}` },
@@ -4252,7 +4256,7 @@ ${why("Why seating order matters", "The TV shows everyone’s candle in this ord
 ${why("Names", "Keep them short: first names or nicknames up to " + NAMEMAX + " characters. Every name must be different, so two Sams become Sam B and Sam K. If someone’s spelling is wrong on the night, you can fix it from the Menu. If someone has to go home early, the Menu takes them out of the game.")}` },
   { id: "hours", core: true, sec: "The evening", title: () => "How long is your evening?", body: d => { const n = tableOf(d); return `
 ${P_("Tell us roughly how long you want the game to last, from sitting down to the final reveal. We use it to plan the rounds, the Trials and when to eat.")}
-<div class="wopts">${[["2", "Short game, " + aboutH(estMins(d, n, { rounds: roundsRange(n)[0], perRound: 1, mingle: false, dinnerAfter: 0, courses: false })), "One Trial a round, no Interval and no dinner break: the quickest the game can run for " + n + " players. Best for a weeknight, or eating before you play."], ["2.5", "2½ hours", "Short and sharp. There are fewer rounds, so more players leave each round. Best for a weeknight."], ["3", "3 hours", "A full game at a quick pace."], ["3.5", "3½ hours", "Room to breathe, and more time to talk."], ["4", "4 hours", "The classic evening: long Reckonings, and room for dinner if you’re eating."], ["4.5", "4½ hours", "A long night, with slower rounds and more Trials. Good for 18 or more players."], ["5", "5 hours", "The full feast. Plenty of Trials, and a long, slow build to the end."], ["6", "6 hours", "A big table’s evening: twenty or more players need more rounds to reach the final."], ["7", "7 hours", "An all-nighter for a big table, every round at an easy pace."]].map(([v, t, x]) => wopt(d, "hours", v, t, x)).join("")}</div>
+<div class="wopts">${[["2", "Short game, " + aboutH(shortMins(d, n)), "One Trial a round, no Interval and no dinner break: the quickest the game can run for " + n + " players. Best for a weeknight, or eating before you play."], ["2.5", "2½ hours", "Short and sharp. There are fewer rounds, so more players leave each round. Best for a weeknight."], ["3", "3 hours", "A full game at a quick pace."], ["3.5", "3½ hours", "Room to breathe, and more time to talk."], ["4", "4 hours", "The classic evening: long Reckonings, and room for dinner if you’re eating."], ["4.5", "4½ hours", "A long night, with slower rounds and more Trials. Good for 18 or more players."], ["5", "5 hours", "The full feast. Plenty of Trials, and a long, slow build to the end."], ["6", "6 hours", "A big table’s evening: twenty or more players need more rounds to reach the final."], ["7", "7 hours", "An all-nighter for a big table, every round at an easy pace."]].filter(([v]) => hoursOk(d, n, v)).map(([v, t, x]) => wopt(d, "hours", v, t, x)).join("")}</div>
 ${why("This isn’t a hard stop", `Nothing cuts the game off. While you play, the phone keeps an eye on the clock. If you choose Trials “by the clock” later on, it adds a second Trial to a round when you’re ahead of time, and leaves it out when you’re behind.`)}
 ${why("For " + n + " players", "With our recommended settings, a game for " + n + " takes " + aboutH(estMins(settle(Object.assign({}, d, { touched: [] })), n)) + ". Bigger tables need more rounds to reach the final, so they run longer.")}` } },
   { id: "prize", core: true, sec: "The prize", title: () => "What’s the prize?", body: d => `
@@ -4278,11 +4282,8 @@ ${d.keeper === "friend" ? why("Handing over", "Your Keeper sees this PIN when yo
 ${why("Pick something private", "Not your bank PIN, and not something your guests would guess. Anyone who has it can see every secret in the game. Write it down somewhere your guests won’t see.")}` },
   { id: "review", core: true, sec: "Ready", title: d => d.keeper === "friend" ? "Your game is ready to hand over" : "Your game is ready", body: d => { const n = tableOf(d), names = namesOf(d), sh = { mix: "Sanctuaries: some public, some hidden", public: "Sanctuaries: won openly", secret: "Sanctuaries: hidden wherever possible", off: "No Sanctuaries" }[d.shield], pool = draftPool(d).filter(k => k !== "statue" || d.ghosts);
     const line = (id, head, text) => `<button class="rv" onclick="wGo('${id}',true)"><span><b>${head}</b>${text}</span><span class="ch">Change</span></button>`;
-    const tw = [d.blade, d.champion, d.dilemma, d.witness, d.convert, d.bargain, d.quests, d.shield === "mix" || d.shield === "secret"].filter(Boolean).length, pz = [d.prize2, d.prize3].filter(x => x.trim()).length;
-    return `${P_("Here’s your whole game, planned from your answers. Tap any line to change it. When it’s right, " + (d.keeper === "friend" ? "hand the phone to " + esc(d.host.trim() || "your Keeper") + ": they press <b>Start game</b>, and the roles are dealt at random." : "press <b>Start game</b>: the roles are dealt at random, and the TV is ready for your guests."))}
-${!seasoned() && !tw ? `<p class="aside">First game? We’ve kept the twists off, so everyone learns the game itself: the Trials, Sanctuary, the Reckoning, the night and the Ghosts. You can switch any twist on below, or save them for your second game.</p>` : seasoned() && tw ? `<p class="aside">You’ve played before, so the twists are on. Tap any of them to see what it does.</p>`
- : ""}
-<div class="row"><button class="slim" onclick="wGo('${moreSteps(d)[0].id}')">Go through every choice, page by page</button></div>
+    const pz = [d.prize2, d.prize3].filter(x => x.trim()).length;
+    return `${P_("Here’s your whole game, planned from your answers. Tap any line to change it. When it’s right, " + (d.keeper === "friend" ? "hand the phone to " + esc(d.host.trim() || "your Keeper") + ": they press <b>Start game</b>, and the roles are dealt at random." : "press <b>Start game</b>: the roles are dealt" + (picking(d) ? ", with the Forsworn you chose," : " at random,") + " and the TV is ready for your guests."))}
 <h3>the table</h3>${line("names", names.length + " players", esc(names.join(", ")))}${line("keeper", d.keeper === "friend" ? "Kept by " + esc(d.host.trim() || "a friend") : "You keep", d.keeper === "friend" ? esc(d.me.trim()) + " plays" : esc(d.host.trim() ? d.host.trim() + " runs the game and doesn’t play" : "you run the game and don’t play"))}${line("pin", "Keeper PIN", "a " + d.pin.trim().length + "-digit PIN is set")}${line("cloaks", plural(+d.cloaks, "Forsworn") + (picking(d) ? ", chosen by you" : ", chosen at random"), +d.cloaks === defaults(n).t ? "what we recommend for " + n + " players" : "we suggest " + defaults(n).t + " for " + n + " players")}
 <h3>the evening</h3>${line("hours", +d.hours === 2 ? "Short game" : d.hours + " hours", "your target, and this plan takes " + aboutH(estMins(d, n)))}${line("rounds", d.rounds + " rounds", "the last one is the final")}${line("perRound", ["Trials by the clock", "One Trial a round", "Two Trials a round"][+d.perRound], "")}${line("dinner", d.courses ? "Dinner in three courses" : +d.dinnerAfter ? "Dinner after round " + d.dinnerAfter : "No dinner break", d.courses ? "starter, main course and dessert, between the rounds" : "")}${line("mingle", d.mingle ? "An Interval before each vote" : "No Interval", d.mingle ? "a 10-minute break to talk" : "")}${line("narrator", d.narrator ? "The TV reads the lines" : "The Keeper reads the lines", "")}
 <h3>the night and the Trials</h3>${line("ghosts", d.ghosts ? "Ghosts on" : "No Ghosts", d.ghosts ? "players who are out stay in the game as Ghosts" : "players who are out leave the game")}${line("pool", pool.length + " of " + poolAll().length + " Trials", pool.length === poolAll().length ? "all of them" : esc(andList(pool.map(k => (MISSIONS.find(m => m.key === k) || {}).title))))}
@@ -4369,18 +4370,19 @@ ${P_("This title appears at the top of the TV all evening. Keep “The Betrayal�
 ${why("Question bank", "The quiz, charades, songs and other games draw from a bank of " + BANKDEFS.reduce((a, b) => a + b.items().length, 0) + " questions and prompts. If some won’t suit your group, perhaps too hard, too British, or a song nobody knows, you can switch them off here. This is optional. " + cap1(bankSummary()) + ".<div class=\"row\"><button class=\"slim\" onclick=\"openBank()\">Open the question bank</button></div>")}` },
 ];
 const wizSteps = d => WIZ.filter(w => !w.show || w.show(d));
-// the five questions and the Ready page, then "Customise": every other choice, each with its own page
-const coreSteps = d => wizSteps(d).filter(w => w.core), moreSteps = d => wizSteps(d).filter(w => !w.core);
+// every page in one sequence, so nobody misses a choice: the five questions, then every other choice on its own page
+// (each set to what we'd pick), then the Ready page
+const flowSteps = d => { const all = wizSteps(d); return [...all.filter(w => w.core && w.id !== "review"), ...all.filter(w => !w.core), ...all.filter(w => w.id === "review")] };
 function wNext() {
   draft(); const d = settle(setupDraft), w = wizSteps(d).find(x => x.id === d.step);
   const err = w && w.check ? w.check(d) : ""; setupMsg = err;
   if (err) { toast(err, 5000); renderHost(); return }
-  const list = w && !w.core ? moreSteps(d) : coreSteps(d), i = list.findIndex(x => x.id === d.step);
+  const list = flowSteps(d), i = list.findIndex(x => x.id === d.step);
   d.step = d.back === "review" || !list[i + 1] ? "review" : list[i + 1].id; d.back = null; saveDraft(); renderHost(); window.scrollTo(0, 0);
 }
 function wBack() {
-  draft(); const d = setupDraft, w = wizSteps(d).find(x => x.id === d.step), list = w && !w.core ? moreSteps(d) : coreSteps(d), i = list.findIndex(x => x.id === d.step); setupMsg = "";
-  d.step = d.back === "review" || d.step === "handover" ? "review" : i > 0 ? list[i - 1].id : w && !w.core ? "review" : list[0].id; d.back = null; saveDraft(); renderHost(); window.scrollTo(0, 0);
+  draft(); const d = setupDraft, list = flowSteps(d), i = list.findIndex(x => x.id === d.step); setupMsg = "";
+  d.step = d.back === "review" || d.step === "handover" ? "review" : i > 0 ? list[i - 1].id : list[0].id; d.back = null; saveDraft(); renderHost(); window.scrollTo(0, 0);
 }
 function wGo(id, fromReview) { draft(); setupMsg = ""; setupDraft.step = id; setupDraft.back = fromReview ? "review" : null; saveDraft(); renderHost(); window.scrollTo(0, 0) }
 // every page's check, in order; the first that fails is where the Keeper is sent
@@ -4402,12 +4404,12 @@ function setupForm() {
   const d = setupDraft = settle(Object.assign(SETUP0(), setupDraft || {})), n = tableOf(d), steps = wizSteps(d);
   if (d.step === "handover") return d.keeper === "friend" ? handoverForm(d) : (d.step = "review", setupForm());
   let w = steps.find(x => x.id === d.step); if (!w) { w = steps[0]; d.step = w.id }
-  const core = !!w.core, list = core ? coreSteps(d) : moreSteps(d), i = list.findIndex(x => x.id === w.id), last = w.id === "review", friend = d.keeper === "friend";
-  return `<div class="wiz"><div class="wbar"><span>${esc(w.sec)}</span><span class="num">${core ? "" : "Customise · "}${i + 1} of ${list.length}</span></div><div class="wprog"><i style="width:${Math.round((i + 1) / list.length * 100)}%"></i></div>
+  const list = flowSteps(d), i = list.findIndex(x => x.id === w.id), last = w.id === "review", friend = d.keeper === "friend";
+  return `<div class="wiz"><div class="wbar"><span>${esc(w.sec)}</span><span class="num">${i + 1} of ${list.length}</span></div><div class="wprog"><i style="width:${Math.round((i + 1) / list.length * 100)}%"></i></div>
 ${syncErr ? `<div class="secret">Still clearing the last game from the server. It tries again by itself once the phone is back online.</div>` : ""}
 <h2>${w.title(d, n)}</h2>${w.body(d, n)}
 ${setupMsg ? `<div class="secret" role="alert">${esc(setupMsg)}</div>` : ""}</div>
-<div class="foot">${!core || i ? `<button class="ghost" onclick="wBack()">Back</button>` : ""}${last ? (friend ? `<button class="primary" onclick="wHand()">Hand over to ${esc(d.host.trim() || "your Keeper")}</button>` : `<button class="primary" onclick="submitSetup()">Start game</button>`) : `<button class="primary" onclick="wNext()">${d.back === "review" ? "Done" : core && !i ? "Let’s start" : !core && !list[i + 1] ? "Back to the summary" : "Next"}</button>`}</div>`;
+<div class="foot">${i ? `<button class="ghost" onclick="wBack()">Back</button>` : ""}${last ? (friend ? `<button class="primary" onclick="wHand()">Hand over to ${esc(d.host.trim() || "your Keeper")}</button>` : `<button class="primary" onclick="submitSetup()">Start game</button>`) : `<button class="primary" onclick="wNext()">${d.back === "review" ? "Done" : !i ? "Let’s start" : "Next"}</button>`}</div>`;
 }
 function submitSetup() {
   draft(); const d = settle(setupDraft), names = namesOf(d);
