@@ -375,7 +375,8 @@ function startGame(cfg) {
     id: "p" + i + "_" + (n.replace(/[^a-z0-9]/gi, "").toLowerCase() || "x"), name: n, role: "candle",
     alive: true, left: false, shield: null, revealed: false, color: COLORS[i % COLORS.length]
   }));
-  shuffle(players.slice()).slice(0, cfg.cloaks).forEach(p => p.role = "cloak");
+  const picked = Array.isArray(cfg.chosen) ? players.filter(p => cfg.chosen.includes(p.name)) : [];
+  (picked.length === cfg.cloaks ? picked : shuffle(players.slice()).slice(0, cfg.cloaks)).forEach(p => p.role = "cloak"); // the Keeper's own choice, or at random
   setPin(cfg.pin);
   const rules = cleanRules(cfg.rules); if (rules.rounds) { const [lo, hi] = roundsRange(players.length); rules.rounds = Math.max(lo, Math.min(hi, rules.rounds)) }
   const rounds = rules.rounds || autoRounds(players.length);
